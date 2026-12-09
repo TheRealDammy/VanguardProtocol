@@ -21,7 +21,7 @@ namespace VanguardProtocol.UI
         {
             var root = GetComponent<UIDocument>().rootVisualElement;
 
-            // Vignette — index 0 so it renders behind everything else
+            // Vignette â€” index 0 so it renders behind everything else
             _vignette = new VisualElement();
             _vignette.style.position = Position.Absolute;
             _vignette.style.left = 0; _vignette.style.top = 0;
@@ -30,7 +30,7 @@ namespace VanguardProtocol.UI
             _vignette.style.backgroundColor = new Color(0f, 0f, 0f, 0f);
             root.Insert(0, _vignette);
 
-            // Player health bar — bottom left
+            // Player health bar â€” bottom left
             var container = new VisualElement();
             container.style.position = Position.Absolute;
             container.style.left = 30f;

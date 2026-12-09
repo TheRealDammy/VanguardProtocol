@@ -83,7 +83,7 @@ namespace VanguardProtocol.AI.BehaviourTrees
 
                 if (status == BTNodeStatus.Running)
                 {
-                    // Higher-priority branch took over — abort the old one
+                    // Higher-priority branch took over â€” abort the old one
                     if (_runningChild != -1 && _runningChild != i)
                         _children[_runningChild].OnExit(BTNodeStatus.Failure);
 
@@ -99,7 +99,7 @@ namespace VanguardProtocol.AI.BehaviourTrees
                 if (status == BTNodeStatus.Success)
                     return BTNodeStatus.Success;
 
-                // Failure — fall through to next child
+                // Failure â€” fall through to next child
             }
 
             return BTNodeStatus.Failure;

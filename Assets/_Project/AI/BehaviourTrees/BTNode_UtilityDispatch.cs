@@ -34,7 +34,7 @@ namespace VanguardProtocol.AI.BehaviourTree
             if (!_subtrees.TryGetValue(selected, out var subtree))
                 return BTNodeStatus.Running;
 
-            // Action changed — cleanly transition
+            // Action changed â€” cleanly transition
             if (subtree != _activeSubtree)
             {
                 _activeSubtree?.OnExit(BTNodeStatus.Failure);
@@ -45,7 +45,7 @@ namespace VanguardProtocol.AI.BehaviourTree
 
             var status = _activeSubtree.Tick(ctx);
 
-            // Don't propagate Success/Failure — dispatch node runs continuously
+            // Don't propagate Success/Failure â€” dispatch node runs continuously
             // until the BT's higher-priority branches interrupt it
             if (status != BTNodeStatus.Running)
             {

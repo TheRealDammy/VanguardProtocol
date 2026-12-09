@@ -2,7 +2,6 @@ using System;
 using UnityEngine;
 using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.Characters;
-using static UnityEngine.UI.GridLayoutGroup;
 
 namespace VanguardProtocol.Combat
 {

@@ -55,7 +55,7 @@ namespace VanguardProtocol.AI.BehaviourTrees
                     })
                 ),
 
-                // Priority 3 — Engage
+                // Priority 3 â€” Engage
                 new BTCondition("HasEnemies",
                     ctx => Systems.TeamManager.Instance?.GetAliveEnemies(ctx.Owner.GetTeam()).Count > 0,
                     new BTSequence("Engage", new List<BTNode>
@@ -71,7 +71,7 @@ namespace VanguardProtocol.AI.BehaviourTrees
                     })
                 ),
 
-                // Priority 4 — Idle
+                // Priority 4 â€” Idle
                 new BTAction("Idle", ctx =>
                 {
                     if (!ctx.Owner.StateMachine.IsInState(AIStateType.Idle))

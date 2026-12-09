@@ -18,8 +18,8 @@ namespace VanguardProtocol.UI
         [SerializeField] private Texture2D _ability1Icon; // Shoulder Bash
         [SerializeField] private Texture2D _ability2Icon; // Flashbang
 
-        private AbilityIcon _icon1; // Ability1 — Shoulder Bash
-        private AbilityIcon _icon2; // Ability2 — Flashbang
+        private AbilityIcon _icon1; // Ability1 â€” Shoulder Bash
+        private AbilityIcon _icon2; // Ability2 â€” Flashbang
 
         private void Awake()
         {
@@ -65,7 +65,7 @@ namespace VanguardProtocol.UI
             root.style.overflow = Overflow.Hidden;
             root.pickingMode = PickingMode.Ignore;
 
-            // Icon image — fills the square
+            // Icon image â€” fills the square
             if (icon != null)
             {
                 var iconElement = new VisualElement();
