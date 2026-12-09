@@ -1,35 +1,43 @@
 using System;
 using System.Collections;
 using UnityEngine;
-using UnityEngine.UIElements;
-using VanguardProtocol.Systems;
+using UnityEngine.SceneManagement;
 
 namespace VanguardProtocol.Systems
 {
     public enum MatchState
     {
-        Idle, // Waiting for players to join
-        Deployment, // Character Spawning and setup
-        Combat, // Active gameplay
-        Resolution // Post-match summary and rewards
+        Idle,       // Before the match starts
+        Deployment, // Characters spawned, moving to positions; combat locked
+        Combat,     // Active match
+        Resolution  // Match over, results shown
     }
 
+    /// <summary>
+    /// Match lifecycle (GDD 2.2): Deployment -> Combat -> Resolution -> Replay.
+    /// Everything else reacts to <see cref="OnStateChanged"/> rather than polling.
+    /// Scene-scoped; replay reloads the scene so every system starts clean.
+    /// </summary>
+    [DefaultExecutionOrder(-90)]
     public class MatchStateManager : MonoBehaviour
     {
-        // -- Singleton Implementation --
         public static MatchStateManager Instance { get; private set; }
 
-        // -- State --
         public MatchState CurrentState { get; private set; } = MatchState.Idle;
         public float MatchTime { get; private set; }
         public float CombatTimer { get; private set; }
+        public Team? Winner { get; private set; }
 
         [Header("Config")]
-        [SerializeField] private float _deploymentDuration = 3f; // Time for players to deploy
-        [SerializeField] private float _maxMatchDuration = 300f; // Max combat time (5 minutes)
+        [SerializeField] private float _deploymentDuration = 3f;
+        [SerializeField] private float _maxMatchDuration = 300f; // 5 minute hard cap (GDD 2.1)
+
+        public float DeploymentDuration => _deploymentDuration;
+        public float MaxMatchDuration => _maxMatchDuration;
+        public float DeploymentRemaining { get; private set; }
 
         // -- Events --
-        public event Action<MatchState, MatchState> OnStateChanged; // (oldState, newState)
+        public event Action<MatchState, MatchState> OnStateChanged; // (old, new)
         public event Action OnMatchStarted;
         public event Action OnCombatStarted;
         public event Action<Team> OnMatchResolved;
@@ -42,87 +50,88 @@ namespace VanguardProtocol.Systems
                 return;
             }
             Instance = this;
-            DontDestroyOnLoad(gameObject);
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
         }
 
         private void Start()
         {
-            if (TeamManager.Instance == null)
-            {
-                return;
-            }
-            else
-            {
+            if (TeamManager.Instance != null)
                 TeamManager.Instance.OnMatchOver += HandleMatchOver;
-            }
         }
 
         private void Update()
         {
-            if (CurrentState == MatchState.Idle)
-                return;
-
+            if (CurrentState == MatchState.Deployment)
+            {
+                DeploymentRemaining = Mathf.Max(0f, DeploymentRemaining - Time.deltaTime);
+            }
             else if (CurrentState == MatchState.Combat)
             {
                 MatchTime += Time.deltaTime;
                 CombatTimer += Time.deltaTime;
 
                 if (CombatTimer >= _maxMatchDuration)
-                {
-                    // Force end match if max duration is reached
-                    HandleMatchOver(Team.Blue); // Arbitrarily declare Blue as winner for timeout
-                }
+                    ResolveTimeout();
             }
         }
 
-        // -- Public Methods --
+        // -- Public API --
+
         public void StartMatch()
         {
-            if (CurrentState != MatchState.Idle)
-            {
-                return;
-            }
+            if (CurrentState != MatchState.Idle) return;
             StartCoroutine(MatchSequence());
         }
 
+        /// <summary>One-button replay (GDD 2.2): reload the scene so every system starts clean.</summary>
         public void RestartMatch()
         {
-            StopAllCoroutines();
-            // Reset state and timers
-            MatchTime = 0f;
-            CombatTimer = 0f;
-            TransitionTo(MatchState.Idle);
-            StartMatch();
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
 
         public bool IsInCombat() => CurrentState == MatchState.Combat;
         public bool IsDeploying() => CurrentState == MatchState.Deployment;
         public bool IsResloved() => CurrentState == MatchState.Resolution;
+        public bool IsResolved() => CurrentState == MatchState.Resolution;
         public string GetMatchTime() => FormatTime(CombatTimer);
 
-        // -- Private Methods --
+        // -- Private --
+
         private IEnumerator MatchSequence()
         {
-            // Deployment Phase
+            DeploymentRemaining = _deploymentDuration;
             TransitionTo(MatchState.Deployment);
             OnMatchStarted?.Invoke();
 
             yield return new WaitForSeconds(_deploymentDuration);
 
-            // Combat Phase
+            if (CurrentState != MatchState.Deployment) yield break;
             TransitionTo(MatchState.Combat);
             OnCombatStarted?.Invoke();
+        }
 
-            while (CombatTimer < _maxMatchDuration)
-            {
-                yield return null;
-            }
+        /// <summary>Hard cap reached: the team with more remaining health wins (ties go to Red).</summary>
+        private void ResolveTimeout()
+        {
+            var tm = TeamManager.Instance;
+            Team winner = Team.Red;
+            if (tm != null && tm.GetTeamHealthFraction(Team.Blue) > tm.GetTeamHealthFraction(Team.Red))
+                winner = Team.Blue;
+
+            if (tm != null) tm.ForceEndMatch(winner); // raises OnMatchOver -> HandleMatchOver
+            else HandleMatchOver(winner);
         }
 
         private void HandleMatchOver(Team winningTeam)
         {
-            if (CurrentState == MatchState.Resolution)
-                return;
+            if (CurrentState == MatchState.Resolution) return;
+            StopAllCoroutines();
+            Winner = winningTeam;
             TransitionTo(MatchState.Resolution);
             OnMatchResolved?.Invoke(winningTeam);
         }
@@ -131,11 +140,10 @@ namespace VanguardProtocol.Systems
         {
             MatchState oldState = CurrentState;
             CurrentState = newState;
-
             OnStateChanged?.Invoke(oldState, newState);
         }
 
-        private string FormatTime(float time)
+        private static string FormatTime(float time)
         {
             int minutes = Mathf.FloorToInt(time / 60f);
             int seconds = Mathf.FloorToInt(time % 60f);

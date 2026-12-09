@@ -11,6 +11,9 @@ namespace VanguardProtocol.Characters
         public Vector2 LookInput { get; private set; }
         public bool SprintHeld { get; private set; }
         public bool ADSHeld { get; private set; }
+        public bool FireHeld { get; private set; }
+        public bool Ability1Held { get; private set; }
+        public bool Ability2Held { get; private set; }
 
         // -- Consumable Input Events --
         public bool RollPressed { get; private set; }
@@ -47,6 +50,9 @@ namespace VanguardProtocol.Characters
             LookInput = player.Look.ReadValue<Vector2>();
             SprintHeld = player.Sprint.IsPressed();
             ADSHeld = player.ADS.IsPressed();
+            FireHeld = player.Fire.IsPressed();
+            Ability1Held = player.Ability1.IsPressed();
+            Ability2Held = player.Ability2.IsPressed();
 
             // -- Update Consumable Input Events --
             RollPressed = player.Roll.WasPressedThisFrame();
@@ -56,5 +62,8 @@ namespace VanguardProtocol.Characters
             InteractPressed = player.Interact.WasPressedThisFrame();
             PingPressed = player.Ping.WasPressedThisFrame();
         }
+
+        public bool IsAbilitySlotHeld(int slot) => slot == 0 ? Ability1Held : slot == 1 && Ability2Held;
+        public bool WasAbilitySlotPressed(int slot) => slot == 0 ? Ability1Pressed : slot == 1 && Ability2Pressed;
     }
 }
