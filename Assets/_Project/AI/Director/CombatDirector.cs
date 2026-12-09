@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
@@ -51,6 +52,7 @@ namespace VanguardProtocol.AI.Director
         private float _sampleTimer;
         private readonly List<Vector2> _curve = new List<Vector2>();
         private CharacterBase _player;
+        private bool _prePositioned;
 
         public static float CoordinationRadiusFor(Team team)
         {
@@ -96,6 +98,10 @@ namespace VanguardProtocol.AI.Director
         {
             if (Instance == this) Instance = null;
             if (_player != null) _player.OnHealthChanged -= HandlePlayerHealthChanged;
+            var msm = MatchStateManager.Instance;
+            if (msm != null) msm.OnMatchStarted -= ApplyPrePosition;
+            var tm = TeamManager.Instance;
+            if (tm != null) tm.OnCharacterEliminated -= HandleEliminated;
         }
 
         private void Start()
@@ -105,6 +111,41 @@ namespace VanguardProtocol.AI.Director
             tm.OnCharacterEliminated += HandleEliminated;
             tm.OnCharacterRegistered += (c, t) => TryBindPlayer(c);
             foreach (var c in tm.GetTeamMembers(Team.Blue)) TryBindPlayer(c);
+
+            var msm = MatchStateManager.Instance;
+            if (msm != null)
+            {
+                msm.OnMatchStarted += ApplyPrePosition;
+                if (msm.IsDeploying()) ApplyPrePosition();
+            }
+        }
+
+        // Adaptive rule: the player keeps favouring a zone -> one enemy deploys there (soft counter).
+        // Prefers a flexible role; never the sniper, who has its own high-ground logic.
+        private void ApplyPrePosition()
+        {
+            if (Plan.prePositionZone == MapZone.None || _prePositioned) return;
+            if (!ZoneVolume.TryGetZone(Plan.prePositionZone, out var zone)) return;
+            var tm = TeamManager.Instance;
+            if (tm == null) return;
+
+            RoleAIController chosen = null;
+            int bestRank = int.MaxValue;
+            foreach (var member in tm.GetAliveTeamMembers(Team.Red))
+            {
+                var controller = member.GetComponent<RoleAIController>();
+                if (controller == null || member.RoleTag == GameplayTags.Role_Sniper) continue;
+                int rank = member.RoleTag == GameplayTags.Role_Saboteur || member.RoleTag == GameplayTags.Role_Assault ? 0
+                         : member.RoleTag == GameplayTags.Role_Breacher ? 1 : 2;
+                if (rank < bestRank) { bestRank = rank; chosen = controller; }
+            }
+            if (chosen == null) return;
+
+            Vector3 point = zone.Centre;
+            if (NavMesh.SamplePosition(point, out var hit, 6f, NavMesh.AllAreas)) point = hit.position;
+            chosen.SetRallyPoint(point);
+            _prePositioned = true;
+            Debug.Log($"[CombatDirector] Adaptive AI: {chosen.name} pre-positions in {Plan.prePositionZone}");
         }
 
         private void TryBindPlayer(CharacterBase character)
@@ -183,8 +224,9 @@ namespace VanguardProtocol.AI.Director
             Recalculate();
             Debug.Log($"[CombatDirector] {reason} | Aggression {AggressionLevel:F2}, Coordination {CoordinationRadius:F0}m, Retreat {RetreatThreshold:P0}");
             OnDirectorChanged?.Invoke(reason);
-            TeamManager.Instance?.SendGameplayEventToTeam(Team.Red, GameplayTags.Event_DirectorChanged,
-                new GameplayEventData { magnitude = AggressionLevel });
+            var tm = TeamManager.Instance;
+            if (tm != null)
+                tm.SendGameplayEventToTeam(Team.Red, GameplayTags.Event_DirectorChanged, new GameplayEventData { magnitude = AggressionLevel });
         }
     }
 }
