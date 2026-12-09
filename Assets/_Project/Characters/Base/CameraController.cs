@@ -39,7 +39,7 @@ namespace VanguardProtocol.Characters
         private void Start()
         {
             _yaw = transform.eulerAngles.y;
-            SetCursorFree(false);
+            SetCursorFree(_cursorFree); // a menu may already have freed the cursor this frame
         }
 
         private void LateUpdate()
