@@ -58,6 +58,17 @@ namespace VanguardProtocol.Systems
             // Runs before the player's Awake (execution order -200) so its AttributeSet and kit
             // are built from the chosen role.
             if (_useComposition && _player != null) ConfigurePlayer(MatchSettings.PlayerRole);
+
+            // Hand-placed enemies from older scenes would double up with the composed Red team
+            if (_useComposition && _enemies != null)
+            {
+                foreach (var enemy in _enemies)
+                {
+                    if (enemy == null) continue;
+                    enemy.gameObject.SetActive(false);
+                    Debug.Log($"[MatchBootstrapper] Composition mode: disabled hand-placed enemy {enemy.name}.", enemy);
+                }
+            }
         }
 
         private void OnDestroy()
@@ -85,7 +96,7 @@ namespace VanguardProtocol.Systems
                 return;
             }
 
-            if (_requireLoadoutSelection && !MatchSettings.HasChosen)
+            if (_requireLoadoutSelection && !MatchSettings.HasChosen && FindAnyObjectByType<UI.MatchFlowUI>() != null)
             {
                 // MatchFlowUI shows the setup screen; confirming it reloads the scene
                 WaitingForLoadout = true;
