@@ -50,7 +50,9 @@ namespace VanguardProtocol.Characters
         {
             _awoken = true;
             Tags = new GameplayTagContainer();
-            AbilitySystem = GetComponent<AbilitySystemComponent>();
+            // Normalise to a real null so '?.' is safe (Editor GetComponent can return a fake-null object)
+            var asc = GetComponent<AbilitySystemComponent>();
+            AbilitySystem = asc != null ? asc : null;
 
             if (_attributeConfig == null)
             {

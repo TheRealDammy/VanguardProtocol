@@ -215,6 +215,14 @@ namespace VanguardProtocol.AI.Perception
             }
         }
 
+        /// <summary>External report (enemy ping, Tactician order). Treated like a team share.</summary>
+        public void ReportEnemy(CharacterBase enemy, Vector3 position)
+        {
+            if (enemy == null || !enemy.IsAlive || !AbilityCombatUtils.IsEnemy(_owner, enemy)) return;
+            Remember(enemy, PerceptionSource.Team, visible: false);
+            if (_known.TryGetValue(enemy, out var k)) k.lastKnownPosition = position;
+        }
+
         // -- Stimuli --
 
         private void HandleDamaged(CharacterBase source, float amount)
@@ -236,12 +244,8 @@ namespace VanguardProtocol.AI.Perception
             if (eventTag != GameplayTags.Event_EnemySpotted || data.target == null) return;
             if (data.instigator == _owner) return;
 
-            bool isNew = !_known.ContainsKey(data.target);
-            Remember(data.target, PerceptionSource.Team, visible: false);
-            if (_known.TryGetValue(data.target, out var k)) k.lastKnownPosition = data.location;
-
-            // Shared info isn't re-broadcast (avoids event storms); only first-hand sightings are.
-            if (isNew) _shareTimer = Mathf.Max(_shareTimer, 0.1f);
+            // Shared info is never re-broadcast (avoids event storms); only first-hand sightings are.
+            ReportEnemy(data.target, data.location);
         }
 
         // -- Team sharing --
