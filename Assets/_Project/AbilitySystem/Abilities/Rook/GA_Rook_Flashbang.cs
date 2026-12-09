@@ -1,9 +1,10 @@
 using System.Collections;
 using UnityEngine;
-using VanguardProtocol.Characters;
+using VanguardProtocol.Combat;
 
 namespace VanguardProtocol.AbilitySystem.Abilities
 {
+    /// <summary>Rook E: thrown grenade that blinds enemies in radius for 2s after a short fuse.</summary>
     [CreateAssetMenu(fileName = "GA_Rook_Flashbang", menuName = "Vanguard Protocol/Abilities/Rook/Flashbang")]
     public class GA_Rook_Flashbang : GameplayAbility
     {
@@ -11,47 +12,30 @@ namespace VanguardProtocol.AbilitySystem.Abilities
         [SerializeField] private float _throwRange = 12f;
         [SerializeField] private float _blindRadius = 5f;
         [SerializeField] private float _fuseTime = 0.75f;
+        [SerializeField] private float _blindDuration = 2f;
 
-        private void OnEnable()
+        protected override void Configure()
         {
-            abilityTag = GameplayTags.Ability_Rook_Flashbang;
-            cooldownDuration = 8f;
+            SetIdentity(GameplayTags.Ability_Rook_Flashbang, "Flashbang", 8f);
+            AddTypeTag(GameplayTags.AbilityType_CrowdControl);
         }
+
+        protected override GameplayEffect[] BuildDefaultEffects() => new[]
+        {
+            GameplayEffect.Create("Rook_Blind", EffectDurationType.Duration, _blindDuration)
+                .GrantingTag(GameplayTags.Status_Blinded)
+        };
 
         protected override IEnumerator ActivateAbility(AbilitySystemComponent asc)
         {
             var owner = asc.Owner;
-            Vector3 target = GetThrowTarget(owner);
+            Vector3 target = AbilityCombatUtils.GetAimPoint(owner, _throwRange);
 
+            TimedVisual.Projectile(owner.AimPoint, target, Color.white, _fuseTime, 1.5f);
             yield return new WaitForSeconds(_fuseTime);
 
-            var hits = Physics.OverlapSphere(target, _blindRadius);
-
-            AbilityCombatUtils.ApplyEffectToEnemiesInRadius(
-                owner, target, _blindRadius, effectsToApply, "Flashbang");
-        }
-
-        private Vector3 GetThrowTarget(CharacterBase owner)
-        {
-            if (owner is PlayerCharacter)
-            {
-                var cam = Camera.main;
-                if (cam != null)
-                {
-                    var ray = cam.ScreenPointToRay(
-                        new Vector3(Screen.width * 0.5f, Screen.height * 0.5f));
-
-                    if (Physics.Raycast(ray, out var hit, _throwRange))
-                        return hit.point;
-
-                    return ray.origin + ray.direction * _throwRange;
-                }
-            }
-
-            if (owner is AICharacterBase ai && ai.CurrentTarget != null)
-                return ai.CurrentTarget.transform.position;
-
-            return owner.transform.position + owner.transform.forward * _throwRange;
+            TimedVisual.Pulse(target + Vector3.up * 0.5f, _blindRadius, new Color(1f, 1f, 1f, 0.6f), 0.3f);
+            AbilityCombatUtils.ApplyEffectToEnemiesInRadius(owner, target, _blindRadius, Effects, "Flashbang");
         }
     }
 }

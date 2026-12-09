@@ -1,19 +1,25 @@
 using UnityEngine;
+using VanguardProtocol.Characters;
 
 namespace VanguardProtocol.AbilitySystem.Abilities
 {
-    [RequireComponent(typeof(AbilitySystemComponent))]
+    /// <summary>
+    /// Kept for scenes built before RoleAbilityKit existed. Behaves as a RoleAbilityKit locked to
+    /// Assault, honouring the two GA asset slots it originally exposed.
+    /// New characters should use RoleAbilityKit directly.
+    /// </summary>
     [RequireComponent(typeof(RageModePassive))]
-    public class RookAbilityKit : MonoBehaviour
+    public class RookAbilityKit : RoleAbilityKit
     {
         [SerializeField] private GameplayAbility _shoulderBash;
         [SerializeField] private GameplayAbility _flashbang;
 
-        private void Start()
+        protected override void Start()
         {
-            var asc = GetComponent<AbilitySystemComponent>();
-            asc.GrantAbility(_shoulderBash);
-            asc.GrantAbility(_flashbang);
+            _role = CharacterRole.Assault;
+            if (_ability1Override == null) _ability1Override = _shoulderBash;
+            if (_ability2Override == null) _ability2Override = _flashbang;
+            base.Start();
         }
     }
 }
