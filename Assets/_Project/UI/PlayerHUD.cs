@@ -63,6 +63,7 @@ namespace VanguardProtocol.UI
 
         private void Start()
         {
+            if (_player == null) _player = FindAnyObjectByType<PlayerCharacter>();
             if (_player == null) return;
             _player.OnHealthChanged += (_, _) => Refresh();
             Refresh();

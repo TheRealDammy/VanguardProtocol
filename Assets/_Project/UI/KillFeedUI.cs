@@ -34,21 +34,39 @@ namespace VanguardProtocol.UI
         private void Start()
         {
             if (TeamManager.Instance != null)
-                TeamManager.Instance.OnCharacterEliminated += HandleEliminated;
+                TeamManager.Instance.OnKill += HandleKill;
         }
 
         private void OnDestroy()
         {
             if (TeamManager.Instance != null)
-                TeamManager.Instance.OnCharacterEliminated -= HandleEliminated;
+                TeamManager.Instance.OnKill -= HandleKill;
         }
 
-        private void HandleEliminated(CharacterBase character, Team team)
+        private static readonly Color BlueColour = new Color(0.45f, 0.65f, 1f);
+        private static readonly Color RedColour = new Color(1f, 0.45f, 0.4f);
+
+        // "Killer eliminated Victim", each name in its team colour
+        private void HandleKill(CharacterBase killer, CharacterBase victim)
         {
-            var entry = new Label($"{character.gameObject.name} eliminated");
-            entry.style.color = team == Team.Blue
-                ? new Color(0.4f, 0.6f, 1f) : new Color(1f, 0.4f, 0.4f);
-            entry.style.fontSize = 14f;
+            if (victim == null) return;
+            var tm = TeamManager.Instance;
+
+            var entry = new VisualElement();
+            entry.style.flexDirection = FlexDirection.Row;
+            entry.pickingMode = PickingMode.Ignore;
+            if (killer != null && killer != victim)
+            {
+                entry.Add(NameLabel(killer, tm));
+                entry.Add(Verb("eliminated"));
+                entry.Add(NameLabel(victim, tm));
+            }
+            else
+            {
+                entry.Add(NameLabel(victim, tm));
+                entry.Add(Verb("was eliminated"));
+            }
+
             entry.style.backgroundColor = new Color(0f, 0f, 0f, 0.5f);
             entry.style.paddingLeft = 8f;
             entry.style.paddingRight = 8f;
@@ -68,6 +86,27 @@ namespace VanguardProtocol.UI
 
             entry.schedule.Execute(() => FadeOut(entry))
                 .StartingIn((long)(_entryLifetime * 1000));
+        }
+
+        private static Label Verb(string text)
+        {
+            var label = new Label(text) { pickingMode = PickingMode.Ignore };
+            label.style.color = new Color(0.85f, 0.85f, 0.85f);
+            label.style.fontSize = 13f;
+            label.style.marginLeft = 6f;
+            label.style.marginRight = 6f;
+            return label;
+        }
+
+        private static Label NameLabel(CharacterBase character, TeamManager tm)
+        {
+            Team team = Team.Red;
+            if (tm != null) tm.TryGetTeam(character, out team);
+            var label = new Label(character.DisplayName) { pickingMode = PickingMode.Ignore };
+            label.style.color = team == Team.Blue ? BlueColour : RedColour;
+            label.style.fontSize = 14f;
+            label.style.unityFontStyleAndWeight = FontStyle.Bold;
+            return label;
         }
 
         private void FadeOut(VisualElement entry)

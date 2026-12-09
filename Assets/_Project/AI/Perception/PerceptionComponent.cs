@@ -54,6 +54,9 @@ namespace VanguardProtocol.AI.Perception
         private float _shareTimer;
 
         public float SightRange => _sightRange;
+
+        /// <summary>Spawner tuning (e.g. snipers see further). Call before the first sense tick.</summary>
+        public void SetSightRange(float range) => _sightRange = Mathf.Max(1f, range);
         public float MemoryDuration { get => _memoryDuration; set => _memoryDuration = value; }
 
         /// <summary>Enemies currently remembered (seen, heard, shared or damaged-by within memory).</summary>

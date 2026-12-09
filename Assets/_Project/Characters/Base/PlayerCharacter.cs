@@ -51,8 +51,11 @@ namespace VanguardProtocol.Characters
 
         /// <summary>Combat actions are locked during Deployment and after Resolution.</summary>
         public static bool CombatAllowed =>
-            MatchStateManager.Instance == null || MatchStateManager.Instance.CurrentState == MatchState.Combat
-                                               || MatchStateManager.Instance.CurrentState == MatchState.Idle;
+            !MenuOpen && (MatchStateManager.Instance == null || MatchStateManager.Instance.CurrentState == MatchState.Combat
+                                               || MatchStateManager.Instance.CurrentState == MatchState.Idle);
+
+        /// <summary>Set by match screens so clicking a button never fires the weapon.</summary>
+        public static bool MenuOpen { get; set; }
 
         // -- Movement --
 

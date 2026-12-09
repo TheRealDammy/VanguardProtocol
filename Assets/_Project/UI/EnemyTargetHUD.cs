@@ -64,7 +64,7 @@ namespace VanguardProtocol.UI
             if (target != _trackedTarget)
             {
                 _trackedTarget = target;
-                _nameLabel.text = target.gameObject.name;
+                _nameLabel.text = target.DisplayName;
                 _healthBar.SetFractionInstant(GetFraction(target));
             }
             else

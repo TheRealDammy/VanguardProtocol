@@ -30,7 +30,7 @@ namespace VanguardProtocol.Systems
         // -- Events --
         public event Action<CharacterBase, Team> OnCharacterRegistered;
         public event Action<CharacterBase, Team> OnCharacterEliminated;
-        public event Action<CharacterBase, CharacterBase> OnKill; // (killer, victim)
+        public event Action<CharacterBase, CharacterBase> OnKill; // (killer or null, victim)
         public event Action<Team> OnTeamWiped;
         public event Action<Team> OnMatchOver;                    // winning team
         public event Action<CharacterBase, CharacterBase> OnTargetChanged; // (character, newTarget)
@@ -203,8 +203,7 @@ namespace VanguardProtocol.Systems
             entry.CurrentTarget = null;
 
             OnCharacterEliminated?.Invoke(character, entry.team);
-            if (character.LastDamageSource != null)
-                OnKill?.Invoke(character.LastDamageSource, character);
+            OnKill?.Invoke(character.LastDamageSource, character); // killer is null for environmental deaths
 
             SendGameplayEventToTeam(entry.team, GameplayTags.Event_CharacterEliminated,
                 new GameplayEventData { target = character, instigator = character.LastDamageSource, location = character.transform.position });

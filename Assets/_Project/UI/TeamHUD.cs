@@ -40,6 +40,7 @@ namespace VanguardProtocol.UI
 
         private void Start()
         {
+            if (_localPlayer == null) _localPlayer = FindAnyObjectByType<PlayerCharacter>();
             if (TeamManager.Instance == null) return;
 
             TeamManager.Instance.OnCharacterRegistered += HandleRegistered;
@@ -117,8 +118,8 @@ namespace VanguardProtocol.UI
                     _icon.style.borderLeftColor = _icon.style.borderRightColor = borderColor;
                 _icon.style.marginRight = 6f;
 
-                string initialChar = character.gameObject.name.Length > 0
-                    ? character.gameObject.name.Substring(0, 1) : "?";
+                string initialChar = character.DisplayName.Length > 0
+                    ? character.DisplayName.Substring(0, 1) : "?";
                 var initial = new Label(initialChar);
                 initial.style.unityTextAlign = TextAnchor.MiddleCenter;
                 initial.style.color = Color.white;
@@ -131,7 +132,7 @@ namespace VanguardProtocol.UI
                 barContainer.style.flexGrow = 1;
                 barContainer.style.justifyContent = Justify.Center;
 
-                var nameLabel = new Label(character.gameObject.name);
+                var nameLabel = new Label(character.DisplayName);
                 nameLabel.style.color = Color.white;
                 nameLabel.style.fontSize = 11f;
                 nameLabel.style.marginBottom = 2f;

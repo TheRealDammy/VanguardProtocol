@@ -23,10 +23,14 @@ namespace VanguardProtocol.AbilitySystem.Abilities
         public RoleInfo Info => RoleCatalog.Get(_role);
         public bool IsApplied { get; private set; }
 
+        /// <summary>True once a spawner or match setup chose the role in code.</summary>
+        protected bool RoleSetInCode { get; private set; }
+
         /// <summary>Set the role before Start (spawner) or call Apply again after changing it.</summary>
         public void SetRole(CharacterRole role)
         {
             _role = role;
+            RoleSetInCode = true;
             if (IsApplied)
                 Debug.LogWarning($"[RoleAbilityKit] Role changed on {name} after the kit was applied; abilities were not re-granted.", this);
         }
