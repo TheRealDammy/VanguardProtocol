@@ -1,60 +1,45 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
+using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
 
 namespace VanguardProtocol.UI
 {
+    /// <summary>
+    /// Squad panel (top left): one entry per AI teammate with a role-coloured badge, health and a
+    /// status line that surfaces what the AI is doing (reloading, pinned, in cover, down), so the
+    /// player can read the squad at a glance.
+    /// </summary>
     [RequireComponent(typeof(UIDocument))]
     public class TeamHUD : MonoBehaviour
     {
         [SerializeField] private CharacterBase _localPlayer; // excluded from roster
         [SerializeField] private Team _team = Team.Blue;
+        [SerializeField] private float _heavyDamageThreshold = 0.12f;
 
-        [Header("Layout")]
-        [SerializeField] private float _entryWidth = 180f;
-        [SerializeField] private float _entryHeight = 36f;
-        [SerializeField] private float _entrySpacing = 6f;
-
-        [Header("Damage Flash")]
-        [SerializeField] private float _heavyDamageThreshold = 0.15f;
-        [SerializeField] private float _flashDuration = 0.3f;
-
-        private VisualElement _container;
-        private readonly Dictionary<CharacterBase, TeamEntry> _entries = new();
-
-        private void Awake()
-        {
-            var root = GetComponent<UIDocument>().rootVisualElement;
-
-            _container = new VisualElement();
-            _container.style.position = Position.Absolute;
-            _container.style.left = 30f;
-            _container.style.top = 30f;
-            _container.pickingMode = PickingMode.Ignore;
-
-            root.Add(_container);
-        }
+        private VisualElement _panel;
+        private readonly Dictionary<CharacterBase, Entry> _entries = new Dictionary<CharacterBase, Entry>();
 
         private void Start()
         {
-            if (TeamManager.Instance == null) return;
+            _panel = Hud.Root(GetComponent<UIDocument>(), this)?.Q<VisualElement>("squad-panel");
+            if (_panel == null) return;
 
-            TeamManager.Instance.OnCharacterRegistered += HandleRegistered;
+            if (_localPlayer == null) _localPlayer = FindAnyObjectByType<PlayerCharacter>();
+            var tm = TeamManager.Instance;
+            if (tm == null) return;
 
-            foreach (var c in TeamManager.Instance.GetTeamMembers(_team))
-                AddEntry(c);
+            tm.OnCharacterRegistered += HandleRegistered;
+            foreach (var c in tm.GetTeamMembers(_team)) AddEntry(c);
+            _panel.schedule.Execute(RefreshStatus).Every(150);
         }
 
         private void OnDestroy()
         {
-            if (TeamManager.Instance != null)
-                TeamManager.Instance.OnCharacterRegistered -= HandleRegistered;
-
-            foreach (var entry in _entries.Values)
-                entry.Unsubscribe();
+            if (TeamManager.Instance != null) TeamManager.Instance.OnCharacterRegistered -= HandleRegistered;
+            foreach (var entry in _entries.Values) entry.Unbind();
         }
 
         private void HandleRegistered(CharacterBase character, Team team)
@@ -64,144 +49,105 @@ namespace VanguardProtocol.UI
 
         private void AddEntry(CharacterBase character)
         {
-            if (character == _localPlayer) return;
-            if (_entries.ContainsKey(character)) return;
-
-            var entry = new TeamEntry(character, _entryWidth, _entryHeight,
-                _flashDuration, _heavyDamageThreshold);
-
+            if (character == null || character == _localPlayer || _entries.ContainsKey(character)) return;
+            var entry = new Entry(character, _heavyDamageThreshold);
             _entries[character] = entry;
-            _container.Add(entry.Root);
-
-            var spacer = new VisualElement();
-            spacer.style.height = _entrySpacing;
-            _container.Add(spacer);
+            _panel.Add(entry.Root);
         }
 
-        private class TeamEntry
+        private void RefreshStatus()
         {
-            public VisualElement Root;
+            foreach (var entry in _entries.Values) entry.RefreshStatus();
+        }
 
+        private class Entry
+        {
+            public readonly VisualElement Root;
             private readonly CharacterBase _character;
-            private readonly HealthBarElement _healthBar;
-            private readonly VisualElement _icon;
-            private readonly float _flashDuration;
-            private readonly float _heavyDamageThreshold;
-            private float _flashTimer;
+            private readonly VisualElement _badge;
+            private readonly Label _status;
+            private readonly BarView _health;
+            private readonly float _heavyThreshold;
+            private bool _coloured;
 
-            private readonly Action<float, float> _onHealthChanged;
-            private readonly Action<CharacterBase, float> _onDamageTaken;
-            private readonly Action<CharacterBase> _onDeath;
-
-            public TeamEntry(CharacterBase character, float width, float height,
-                float flashDuration, float heavyDamageThreshold)
+            public Entry(CharacterBase character, float heavyThreshold)
             {
                 _character = character;
-                _flashDuration = flashDuration;
-                _heavyDamageThreshold = heavyDamageThreshold;
+                _heavyThreshold = heavyThreshold;
 
-                Root = new VisualElement();
-                Root.style.width = width;
-                Root.style.height = height;
-                Root.style.flexDirection = FlexDirection.Row;
-                Root.pickingMode = PickingMode.Ignore;
+                Root = Hud.Element("vp-squad-entry");
 
-                _icon = new VisualElement();
-                _icon.style.width = height;
-                _icon.style.height = height;
-                _icon.style.backgroundColor = new Color(0.15f, 0.15f, 0.15f, 0.8f);
-                _icon.style.borderTopWidth = _icon.style.borderBottomWidth =
-                    _icon.style.borderLeftWidth = _icon.style.borderRightWidth = 1f;
-                var borderColor = new Color(1f, 1f, 1f, 0.3f);
-                _icon.style.borderTopColor = _icon.style.borderBottomColor =
-                    _icon.style.borderLeftColor = _icon.style.borderRightColor = borderColor;
-                _icon.style.marginRight = 6f;
+                string initial = character.DisplayName.Length > 0 ? character.DisplayName.Substring(0, 1) : "?";
+                _badge = Hud.Label(initial, "vp-squad-entry__badge");
+                Root.Add(_badge);
+                ApplyRoleColour();
 
-                string initialChar = character.gameObject.name.Length > 0
-                    ? character.gameObject.name.Substring(0, 1) : "?";
-                var initial = new Label(initialChar);
-                initial.style.unityTextAlign = TextAnchor.MiddleCenter;
-                initial.style.color = Color.white;
-                initial.style.fontSize = 16f;
-                initial.style.flexGrow = 1;
-                _icon.Add(initial);
-                Root.Add(_icon);
+                var body = Hud.Element("vp-squad-entry__body");
+                var header = Hud.Element("vp-squad-entry__header");
+                header.Add(Hud.Label(character.DisplayName.ToUpperInvariant(), "vp-label"));
+                _status = Hud.Label("", "vp-squad-entry__status");
+                header.Add(_status);
+                body.Add(header);
 
-                var barContainer = new VisualElement();
-                barContainer.style.flexGrow = 1;
-                barContainer.style.justifyContent = Justify.Center;
+                var bar = Hud.Bar(false);
+                body.Add(bar);
+                Root.Add(body);
 
-                var nameLabel = new Label(character.gameObject.name);
-                nameLabel.style.color = Color.white;
-                nameLabel.style.fontSize = 11f;
-                nameLabel.style.marginBottom = 2f;
-                barContainer.Add(nameLabel);
+                _health = new BarView(bar) { LowThreshold = 0.3f };
+                _health.SetInstant(character.GetHealthPercentage());
 
-                _healthBar = new HealthBarElement();
-                _healthBar.style.height = 12f;
-                barContainer.Add(_healthBar);
-                Root.Add(barContainer);
-
-                _onHealthChanged = (_, _) => Refresh();
-                _onDamageTaken = HandleDamageTaken;
-                _onDeath = _ => SetEliminated();
-
-                character.OnHealthChanged += _onHealthChanged;
-                character.OnDamageTaken += _onDamageTaken;
-                character.OnDeath += _onDeath;
-
-                Refresh();
-
-                bool scheduled = false;
-                Root.RegisterCallback<AttachToPanelEvent>(_ =>
-                {
-                    if (scheduled) return;
-                    scheduled = true;
-                    Root.schedule.Execute(Tick).Every(16);
-                });
+                character.OnHealthChanged += HandleHealth;
+                character.OnDamageTaken += HandleDamage;
+                character.OnDeath += HandleDeath;
             }
 
-            public void Unsubscribe()
+            public void Unbind()
             {
-                _character.OnHealthChanged -= _onHealthChanged;
-                _character.OnDamageTaken -= _onDamageTaken;
-                _character.OnDeath -= _onDeath;
+                if (_character == null) return;
+                _character.OnHealthChanged -= HandleHealth;
+                _character.OnDamageTaken -= HandleDamage;
+                _character.OnDeath -= HandleDeath;
             }
 
-            private void SetEliminated()
+            private void HandleHealth(float _, float __) => _health.Set(_character.GetHealthPercentage());
+
+            private void HandleDamage(CharacterBase source, float amount)
             {
-                Root.style.opacity = 0.35f;
-                _healthBar.SetFraction(0f);
+                float max = _character.Attributes.maxHealth.CurrentValue;
+                if (max <= 0f || amount / max < _heavyThreshold) return;
+                _badge.AddToClassList("vp-squad-entry__badge--hit");
+                _badge.schedule.Execute(() => _badge.RemoveFromClassList("vp-squad-entry__badge--hit")).StartingIn(200);
             }
 
-            private void HandleDamageTaken(CharacterBase source, float amount)
+            private void HandleDeath(CharacterBase _)
             {
-                float maxHP = _character.Attributes.maxHealth.CurrentValue;
-                if (maxHP <= 0f) return;
-
-                if (amount / maxHP >= _heavyDamageThreshold)
-                {
-                    _flashTimer = _flashDuration;
-                    _icon.style.backgroundColor = new Color(0.9f, 0.2f, 0.2f, 0.9f);
-                }
+                Root.AddToClassList("vp-squad-entry--down");
+                _health.Set(0f);
+                _status.text = "DOWN";
             }
 
-            private void Refresh()
+            // Spawned AI get their role tag when their kit starts, which can be after this entry is built
+            private void ApplyRoleColour()
             {
-                var health = _character.Attributes.health;
-                var maxHealth = _character.Attributes.maxHealth;
-                float frac = maxHealth.CurrentValue > 0
-                    ? health.CurrentValue / maxHealth.CurrentValue : 0f;
-                _healthBar.SetFraction(frac);
+                if (_coloured || !RoleCatalog.TryGetRole(_character.RoleTag, out var role)) return;
+                _badge.style.borderLeftColor = RoleCatalog.Get(role).color;
+                _coloured = true;
             }
 
-            private void Tick()
+            public void RefreshStatus()
             {
-                if (_flashTimer <= 0f) return;
-
-                _flashTimer -= 0.016f;
-                if (_flashTimer <= 0f)
-                    _icon.style.backgroundColor = new Color(0.15f, 0.15f, 0.15f, 0.8f);
+                if (_character == null || !_character.IsAlive) return;
+                ApplyRoleColour();
+                var tags = _character.Tags;
+                string status = "";
+                if (tags.HasTag(GameplayTags.State_Reloading)) status = "RELOADING";
+                else if (tags.HasTag(GameplayTags.Status_Suppressed)) status = "PINNED";
+                else if (tags.HasTag(GameplayTags.Status_Staggered) || tags.HasTag(GameplayTags.Status_Blinded)) status = "STUNNED";
+                else if (tags.HasTag(GameplayTags.AIState_Retreating)) status = "FALLING BACK";
+                else if (tags.HasTag(GameplayTags.AIState_Flanking)) status = "FLANKING";
+                else if (tags.HasTag(GameplayTags.AIState_Supporting)) status = "HEALING";
+                else if (tags.HasTag(GameplayTags.State_InCover)) status = "IN COVER";
+                _status.text = status;
             }
         }
     }

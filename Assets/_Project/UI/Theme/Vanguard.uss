@@ -1,0 +1,451 @@
+/* =====================================================================
+   Vanguard Protocol HUD theme
+   Tactical readout: dark glass panels, hairline borders, one accent per
+   allegiance (cyan = friendly, red = hostile, amber = warning).
+   Every colour and size the HUD uses lives in these variables.
+   ===================================================================== */
+
+:root, .vp-root {
+    --vp-panel: rgba(8, 11, 15, 0.72);
+    --vp-panel-strong: rgba(8, 11, 15, 0.9);
+    --vp-line: rgba(255, 255, 255, 0.16);
+    --vp-line-strong: rgba(255, 255, 255, 0.35);
+
+    --vp-text: rgb(232, 236, 240);
+    --vp-text-dim: rgb(150, 158, 168);
+    --vp-friendly: rgb(84, 196, 255);
+    --vp-hostile: rgb(255, 82, 72);
+    --vp-warning: rgb(255, 184, 60);
+    --vp-health: rgb(120, 230, 160);
+    --vp-health-low: rgb(255, 82, 72);
+    --vp-armour: rgb(160, 190, 255);
+    --vp-trail: rgba(255, 230, 140, 0.7);
+
+    --vp-gap: 8px;
+    --vp-edge: 28px;
+    --vp-radius: 2px;
+}
+
+/* ---------------------------------------------------------------- base */
+
+.vp-root {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    color: var(--vp-text);
+    font-size: 13px;
+}
+
+.vp-layer {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+}
+
+.vp-hidden { display: none; }
+
+.vp-panel {
+    background-color: var(--vp-panel);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    border-radius: var(--vp-radius);
+    padding: 8px 10px;
+}
+
+.vp-label { color: var(--vp-text); font-size: 13px; }
+.vp-label--dim { color: var(--vp-text-dim); }
+.vp-label--caps { letter-spacing: 2px; font-size: 10px; -unity-font-style: bold; color: var(--vp-text-dim); }
+.vp-label--big { font-size: 28px; -unity-font-style: bold; }
+.vp-label--friendly { color: var(--vp-friendly); }
+.vp-label--hostile { color: var(--vp-hostile); }
+.vp-label--warning { color: var(--vp-warning); }
+
+/* ---------------------------------------------------------------- bars
+   <bar> <trail/> <fill/> <text/> </bar>  (BarView animates the widths) */
+
+.vp-bar {
+    height: 12px;
+    background-color: rgba(0, 0, 0, 0.55);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    overflow: hidden;
+}
+.vp-bar__trail, .vp-bar__fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 100%;
+}
+.vp-bar__trail { background-color: var(--vp-trail); }
+.vp-bar__fill { background-color: var(--vp-health); }
+.vp-bar__text {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    -unity-text-align: middle-center;
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-outline-width: 1px;
+    -unity-text-outline-color: rgba(0, 0, 0, 0.6);
+}
+.vp-bar--low .vp-bar__fill { background-color: var(--vp-health-low); }
+.vp-bar--armour .vp-bar__fill { background-color: var(--vp-armour); }
+.vp-bar--hostile .vp-bar__fill { background-color: var(--vp-hostile); }
+.vp-bar--thin { height: 4px; border-width: 0; }
+.vp-bar--large { height: 20px; }
+
+/* ---------------------------------------------------------------- vignettes */
+
+.vp-vignette {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    opacity: 0;
+    -unity-background-image-tint-color: rgb(140, 0, 0);
+}
+.vp-vignette--suppression { -unity-background-image-tint-color: rgb(0, 0, 0); }
+
+/* ---------------------------------------------------------------- match bar (top centre) */
+
+#match-bar {
+    position: absolute;
+    top: 14px;
+    left: 0; right: 0;
+    align-items: center;
+}
+.vp-match-bar__row { flex-direction: row; align-items: center; }
+.vp-match-bar__timer {
+    font-size: 22px;
+    -unity-font-style: bold;
+    min-width: 84px;
+    -unity-text-align: middle-center;
+    background-color: var(--vp-panel-strong);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    padding: 2px 10px;
+    margin: 0 10px;
+}
+.vp-match-bar__timer--urgent { color: var(--vp-warning); }
+.vp-pips { flex-direction: row; }
+.vp-pip {
+    width: 14px; height: 18px;
+    margin: 0 2px;
+    border-width: 1px;
+    border-color: var(--vp-line-strong);
+    transition-property: background-color, opacity;
+    transition-duration: 0.25s;
+}
+.vp-pip--friendly { background-color: var(--vp-friendly); }
+.vp-pip--hostile { background-color: var(--vp-hostile); }
+.vp-pip--down { background-color: rgba(0, 0, 0, 0.4); opacity: 0.5; }
+.vp-match-bar__phase { margin-top: 4px; }
+
+/* ---------------------------------------------------------------- squad (top left) */
+
+#squad-panel {
+    position: absolute;
+    left: var(--vp-edge);
+    top: var(--vp-edge);
+    width: 220px;
+}
+.vp-squad-entry {
+    flex-direction: row;
+    margin-bottom: 6px;
+    transition-property: opacity;
+    transition-duration: 0.4s;
+}
+.vp-squad-entry__badge {
+    width: 34px; height: 34px;
+    margin-right: 8px;
+    background-color: var(--vp-panel-strong);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    border-left-width: 3px;
+    -unity-text-align: middle-center;
+    font-size: 16px;
+    -unity-font-style: bold;
+    transition-property: background-color;
+    transition-duration: 0.15s;
+}
+.vp-squad-entry__badge--hit { background-color: rgba(220, 50, 50, 0.85); }
+.vp-squad-entry__body { flex-grow: 1; justify-content: center; }
+.vp-squad-entry__header { flex-direction: row; justify-content: space-between; margin-bottom: 3px; }
+.vp-squad-entry__status { font-size: 10px; color: var(--vp-warning); -unity-font-style: bold; }
+.vp-squad-entry--down { opacity: 0.35; }
+
+/* ---------------------------------------------------------------- kill feed (top right) */
+
+#kill-feed {
+    position: absolute;
+    right: var(--vp-edge);
+    top: var(--vp-edge);
+    align-items: flex-end;
+}
+.vp-kill {
+    flex-direction: row;
+    align-items: center;
+    background-color: var(--vp-panel);
+    border-right-width: 2px;
+    border-color: var(--vp-line-strong);
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    transition-property: opacity, translate;
+    transition-duration: 0.35s;
+}
+.vp-kill--mine { border-right-color: var(--vp-warning); }
+.vp-kill--fading { opacity: 0; translate: 20px 0; }
+.vp-kill__name { font-size: 13px; -unity-font-style: bold; }
+.vp-kill__verb { font-size: 11px; color: var(--vp-text-dim); margin: 0 6px; }
+
+/* ---------------------------------------------------------------- player (bottom left) */
+
+#player-panel {
+    position: absolute;
+    left: var(--vp-edge);
+    bottom: var(--vp-edge);
+    width: 300px;
+}
+.vp-player__header { flex-direction: row; align-items: flex-end; justify-content: space-between; margin-bottom: 6px; }
+.vp-player__name { font-size: 18px; -unity-font-style: bold; }
+.vp-player__armour { margin-bottom: 3px; }
+
+/* ---------------------------------------------------------------- abilities + weapon (bottom right) */
+
+#loadout {
+    position: absolute;
+    right: var(--vp-edge);
+    bottom: var(--vp-edge);
+    flex-direction: row;
+    align-items: flex-end;
+}
+.vp-ability {
+    width: 58px; height: 58px;
+    margin-right: var(--vp-gap);
+    background-color: var(--vp-panel-strong);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    overflow: hidden;
+    transition-property: all;
+    transition-duration: 0.2s;
+}
+.vp-ability--ready { border-color: var(--vp-friendly); }
+.vp-ability--flash { scale: 1.12 1.12; }
+.vp-ability--blocked { opacity: 0.45; }
+.vp-ability__icon {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    -unity-background-scale-mode: scale-and-crop;
+}
+.vp-ability__cooldown { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.vp-ability__name {
+    position: absolute;
+    left: 2px; right: 2px; bottom: 2px;
+    font-size: 8px;
+    -unity-text-align: lower-center;
+    white-space: normal;
+    color: var(--vp-text-dim);
+}
+.vp-ability__key {
+    position: absolute;
+    left: 3px; top: 1px;
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: var(--vp-text-dim);
+}
+.vp-ability__timer {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    -unity-text-align: middle-center;
+    font-size: 18px;
+    -unity-font-style: bold;
+}
+
+#weapon-panel { min-width: 170px; align-items: flex-end; }
+.vp-weapon__name { margin-bottom: 2px; }
+.vp-weapon__ammo-row { flex-direction: row; align-items: flex-end; }
+.vp-weapon__ammo { font-size: 34px; -unity-font-style: bold; }
+.vp-weapon__ammo--low { color: var(--vp-warning); }
+.vp-weapon__ammo--empty { color: var(--vp-hostile); }
+.vp-weapon__mag { font-size: 16px; color: var(--vp-text-dim); margin-left: 4px; margin-bottom: 5px; }
+.vp-weapon__reload { width: 150px; margin-top: 4px; }
+.vp-weapon__hint { margin-top: 2px; color: var(--vp-warning); }
+
+/* ---------------------------------------------------------------- crosshair + target */
+
+#crosshair { position: absolute; left: 50%; top: 50%; }
+.vp-crosshair__line { position: absolute; background-color: rgba(255, 255, 255, 0.9); }
+.vp-crosshair--enemy .vp-crosshair__line { background-color: var(--vp-hostile); }
+.vp-crosshair__dot { position: absolute; left: -1px; top: -1px; width: 2px; height: 2px; background-color: rgba(255, 255, 255, 0.9); }
+
+.vp-hitmarker { position: absolute; left: 0; top: 0; opacity: 0; rotate: 45deg; }
+.vp-hitmarker__arm { position: absolute; background-color: white; }
+.vp-hitmarker--kill .vp-hitmarker__arm { background-color: var(--vp-hostile); }
+
+#target-info {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 180px;
+    margin-left: -90px;
+    margin-top: -86px;
+    align-items: center;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.15s;
+}
+#target-info.vp-visible { opacity: 1; }
+.vp-target__name { font-size: 12px; -unity-font-style: bold; color: var(--vp-hostile); margin-bottom: 2px; }
+.vp-target__bar { width: 100%; height: 6px; }
+.vp-target__status { font-size: 10px; color: var(--vp-warning); margin-top: 2px; }
+
+/* ---------------------------------------------------------------- damage direction */
+
+#damage-indicators { position: absolute; left: 50%; top: 50%; }
+.vp-damage-dir { position: absolute; left: 0; top: 0; }
+.vp-damage-dir__wedge {
+    position: absolute;
+    left: -36px; top: -150px;
+    width: 72px; height: 10px;
+    background-color: rgba(255, 60, 50, 0.85);
+    border-radius: 5px;
+}
+
+/* ---------------------------------------------------------------- world-space markers */
+
+.vp-world-marker { position: absolute; align-items: center; }
+.vp-nameplate { translate: -50% -100%; }
+.vp-nameplate__name { font-size: 11px; -unity-font-style: bold; color: var(--vp-friendly); -unity-text-outline-width: 1px; -unity-text-outline-color: rgba(0, 0, 0, 0.7); }
+.vp-nameplate__bar { width: 60px; height: 4px; margin-top: 2px; }
+
+.vp-callout {
+    translate: -50% -100%;
+    background-color: var(--vp-panel-strong);
+    border-width: 1px;
+    border-color: var(--vp-line-strong);
+    border-radius: 3px;
+    padding: 2px 6px;
+    transition-property: opacity;
+    transition-duration: 0.3s;
+}
+.vp-callout--friendly { border-color: var(--vp-friendly); }
+.vp-callout--hostile { border-color: var(--vp-hostile); }
+.vp-callout__text { font-size: 11px; -unity-font-style: bold; }
+.vp-callout--fading { opacity: 0; }
+
+.vp-alert {
+    translate: -50% -100%;
+    width: 22px; height: 22px;
+    background-color: var(--vp-hostile);
+    border-radius: 11px;
+    -unity-text-align: middle-center;
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: white;
+    transition-property: opacity, scale;
+    transition-duration: 0.25s;
+}
+.vp-alert--fading { opacity: 0; scale: 0.6 0.6; }
+
+.vp-ping { translate: -50% -50%; align-items: center; }
+.vp-ping__diamond { width: 14px; height: 14px; rotate: 45deg; border-width: 2px; border-color: var(--vp-friendly); background-color: rgba(84, 196, 255, 0.25); }
+.vp-ping--enemy .vp-ping__diamond { border-color: var(--vp-hostile); background-color: rgba(255, 82, 72, 0.3); }
+.vp-ping--danger .vp-ping__diamond { border-color: var(--vp-warning); background-color: rgba(255, 184, 60, 0.3); }
+.vp-ping__label { font-size: 10px; -unity-font-style: bold; margin-top: 3px; -unity-text-outline-width: 1px; -unity-text-outline-color: rgba(0, 0, 0, 0.7); }
+
+.vp-damage-number {
+    translate: -50% -50%;
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: white;
+    -unity-text-outline-width: 1px;
+    -unity-text-outline-color: rgba(0, 0, 0, 0.8);
+}
+.vp-damage-number--big { font-size: 20px; color: var(--vp-warning); }
+
+/* ---------------------------------------------------------------- banners */
+
+#deploy-banner { position: absolute; top: 90px; left: 0; right: 0; align-items: center; }
+.vp-banner__title { font-size: 26px; -unity-font-style: bold; letter-spacing: 6px; }
+.vp-banner__line { margin-top: 4px; color: var(--vp-text-dim); }
+.vp-banner__adapted { margin-top: 4px; color: var(--vp-warning); }
+
+/* ---------------------------------------------------------------- screens (setup / results) */
+
+.vp-screen {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    background-color: rgba(2, 4, 8, 0.78);
+    align-items: center;
+    justify-content: center;
+}
+.vp-card {
+    background-color: var(--vp-panel-strong);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    border-top-width: 3px;
+    border-top-color: var(--vp-friendly);
+    padding: 22px 26px;
+}
+#setup-card { width: 760px; }
+#results-card { width: 580px; }
+.vp-card__title { font-size: 28px; -unity-font-style: bold; letter-spacing: 4px; }
+.vp-card__subtitle { color: var(--vp-text-dim); margin-top: 2px; margin-bottom: 14px; white-space: normal; }
+.vp-section { margin-top: 14px; margin-bottom: 6px; }
+
+.vp-role-grid { flex-direction: row; flex-wrap: wrap; }
+.vp-role-card {
+    width: 230px; height: 86px;
+    margin: 0 8px 8px 0;
+    padding: 8px 10px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    border-left-width: 4px;
+    -unity-text-align: upper-left;
+    white-space: normal;
+    transition-property: all;
+    transition-duration: 0.12s;
+}
+.vp-role-card:hover { background-color: rgba(255, 255, 255, 0.09); }
+.vp-role-card--selected { background-color: rgba(84, 196, 255, 0.16); border-color: var(--vp-friendly); }
+.vp-role-card__name { font-size: 15px; -unity-font-style: bold; }
+.vp-role-card__meta { font-size: 11px; color: var(--vp-text-dim); }
+.vp-role-card__abilities { font-size: 11px; margin-top: 4px; white-space: normal; }
+
+.vp-difficulty-row { flex-direction: row; }
+.vp-difficulty {
+    flex-grow: 1;
+    flex-basis: 0;
+    height: 52px;
+    margin-right: 8px;
+    padding: 6px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border-width: 1px;
+    border-color: var(--vp-line);
+    white-space: normal;
+}
+.vp-difficulty:hover { background-color: rgba(255, 255, 255, 0.09); }
+.vp-difficulty--selected { background-color: rgba(84, 196, 255, 0.16); border-color: var(--vp-friendly); }
+.vp-difficulty__name { -unity-font-style: bold; }
+.vp-difficulty__desc { font-size: 11px; color: var(--vp-text-dim); }
+
+.vp-button {
+    height: 42px;
+    margin-top: 16px;
+    font-size: 16px;
+    -unity-font-style: bold;
+    letter-spacing: 3px;
+    color: rgb(6, 10, 14);
+    background-color: var(--vp-friendly);
+    border-width: 0;
+    border-radius: var(--vp-radius);
+}
+.vp-button:hover { background-color: rgb(140, 216, 255); }
+.vp-button--secondary { color: var(--vp-text); background-color: rgba(255, 255, 255, 0.08); border-width: 1px; border-color: var(--vp-line); }
+.vp-button--secondary:hover { background-color: rgba(255, 255, 255, 0.16); }
+.vp-button-row { flex-direction: row; }
+.vp-button-row > .vp-button { flex-grow: 1; flex-basis: 0; margin-right: 8px; }
+
+.vp-result__title { font-size: 40px; -unity-font-style: bold; letter-spacing: 8px; }
+.vp-result__title--victory { color: var(--vp-friendly); }
+.vp-result__title--defeat { color: var(--vp-hostile); }
+#results-card.vp-card--defeat { border-top-color: var(--vp-hostile); }
+.vp-stats { flex-direction: row; margin-top: 10px; }
+.vp-stat { flex-grow: 1; flex-basis: 0; }
+.vp-stat__value { font-size: 24px; -unity-font-style: bold; }
+.vp-adaptation { color: var(--vp-warning); white-space: normal; margin-top: 3px; }
+.vp-telemetry-path { font-size: 10px; color: var(--vp-text-dim); margin-top: 10px; white-space: normal; }

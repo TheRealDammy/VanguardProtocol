@@ -3,19 +3,23 @@ using VanguardProtocol.AI.BehaviourTrees;
 
 namespace VanguardProtocol.AI.Utility
 {
+    /// <summary>
+    /// One candidate action for the Utility layer. <see cref="Id"/> is the dispatch key (so two
+    /// abilities can both be UseAbility); <see cref="ActionType"/> is the category for telemetry.
+    /// </summary>
     public class ScoredAction
     {
         public UtilityActionType ActionType { get; }
-        public string Label { get; }
+        public string Id { get; }
+        public string Label => Id;
         public float LastScore { get; private set; }
 
         private readonly Func<BTContext, float> _scorer;
 
-        public ScoredAction(UtilityActionType type, string label,
-            Func<BTContext, float> scorer)
+        public ScoredAction(UtilityActionType type, string id, Func<BTContext, float> scorer)
         {
             ActionType = type;
-            Label = label;
+            Id = id;
             _scorer = scorer;
         }
 

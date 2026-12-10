@@ -1,19 +1,22 @@
 using System.Collections.Generic;
-using UnityEngine;
-using VanguardProtocol.AI.BehaviourTrees;
-using VanguardProtocol.AI.Utility;
 
-namespace VanguardProtocol.AI.BehaviourTree
+namespace VanguardProtocol.AI.BehaviourTrees
 {
+    /// <summary>
+    /// Bridge between the Utility layer and the BT. Reads the selected action id from the
+    /// blackboard and ticks that action's subtree; when the selection changes, the old subtree is
+    /// exited cleanly before the new one starts. Always returns Running, so the dispatch only
+    /// stops when a higher-priority BT branch (stagger, retreat, ping) interrupts it.
+    /// </summary>
     public class BTNode_UtilityDispatch : BTNode
     {
-        private readonly Dictionary<UtilityActionType, BTNode> _subtrees;
-
+        private readonly Dictionary<string, BTNode> _subtrees;
         private BTNode _activeSubtree;
-        private UtilityActionType _activeAction = UtilityActionType.None;
+        private string _activeId;
 
-        public BTNode_UtilityDispatch(Dictionary<UtilityActionType, BTNode> subtrees)
-            : base("UtilityDispatch")
+        public string ActiveActionId => _activeId;
+
+        public BTNode_UtilityDispatch(Dictionary<string, BTNode> subtrees) : base("UtilityDispatch")
         {
             _subtrees = subtrees;
         }
@@ -21,37 +24,31 @@ namespace VanguardProtocol.AI.BehaviourTree
         public override void OnEnter()
         {
             _activeSubtree = null;
-            _activeAction = UtilityActionType.None;
+            _activeId = null;
         }
 
         public override BTNodeStatus Tick(BTContext ctx)
         {
-            var selected = ctx.TryGetData<UtilityActionType>(BTContext.KEY_SELECTED_ACTION);
-
-            if (selected == UtilityActionType.None)
+            string selected = ctx.TryGetData<string>(BTContext.KEY_SELECTED_ACTION_ID);
+            if (string.IsNullOrEmpty(selected) || !_subtrees.TryGetValue(selected, out var subtree))
                 return BTNodeStatus.Running;
 
-            if (!_subtrees.TryGetValue(selected, out var subtree))
-                return BTNodeStatus.Running;
-
-            // Action changed — cleanly transition
             if (subtree != _activeSubtree)
             {
                 _activeSubtree?.OnExit(BTNodeStatus.Failure);
                 _activeSubtree = subtree;
-                _activeAction = selected;
+                _activeId = selected;
                 _activeSubtree.OnEnter();
             }
 
             var status = _activeSubtree.Tick(ctx);
-
-            // Don't propagate Success/Failure — dispatch node runs continuously
-            // until the BT's higher-priority branches interrupt it
             if (status != BTNodeStatus.Running)
             {
+                // Finished (ability fired, destination reached): restart it next tick unless
+                // the utility layer picks something else in the meantime.
                 _activeSubtree.OnExit(status);
                 _activeSubtree = null;
-                _activeAction = UtilityActionType.None;
+                _activeId = null;
             }
 
             return BTNodeStatus.Running;
@@ -61,6 +58,7 @@ namespace VanguardProtocol.AI.BehaviourTree
         {
             _activeSubtree?.OnExit(status);
             _activeSubtree = null;
+            _activeId = null;
         }
     }
 }

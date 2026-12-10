@@ -10,7 +10,7 @@ public class ASCTest : MonoBehaviour
         var character = GetComponent<CharacterBase>();
         var asc = GetComponent<AbilitySystemComponent>();
 
-        // Test duration effect — simulate Domino's Slowed status
+        // Test duration effect â€” simulate Domino's Slowed status
         var slowEffect = ScriptableObject.CreateInstance<GameplayEffect>();
         slowEffect.effectName = "Slowed";
         slowEffect.durationType = EffectDurationType.Duration;

@@ -1,114 +1,102 @@
 # Vanguard Protocol
 
-> **3v3 Third-Person Tactical Action Game — Unity 2022.3 LTS / URP**  
-> A gameplay engineering portfolio project built entirely from scratch in Unity C#.
+> **3v3 third-person tactical shooter · Unity 6 (6000.1) · URP**
+> A gameplay engineering portfolio project. Every gameplay system is written from scratch in C#: no third-party gameplay packages.
+
+```
+Player (1) + AI teammates (2)  vs  AI enemies (3)
+3–5 minute matches · no respawn · elimination or timeout
+```
+
+The project re-implements the *ideas* behind Unreal's Gameplay Ability System, Behaviour Trees + EQS and Left 4 Dead's AI Director natively in Unity, and wires them together through Gameplay Tags and Gameplay Events so that no system needs a hard reference to another.
 
 ---
 
-## Overview
+## Quick start
 
-Vanguard Protocol is a fast-paced, third-person tactical action game where the player leads a squad of three against a coordinated AI enemy team. Every system — ability framework, behaviour trees, threat scoring, utility AI, team management — is custom-built from scratch. No third-party gameplay packages are used.
+1. Open the project in **Unity 6000.1** (URP).
+2. Menu **Vanguard Protocol → Build Test Arena**. This generates `Assets/Scenes/TestArena.unity` (greybox of the GDD map, every match system, the player rig and HUD) and adds it to Build Settings.
+3. Press Play. Pick an operator and a difficulty, then **Deploy**.
+   Using another scene (e.g. `SampleScene`)? Run **Vanguard Protocol → Upgrade Scene HUD** once to give it the UXML HUD.
+4. After the match, **Vanguard Protocol → Telemetry Viewer** shows what every AI decided and why.
 
-The project is designed as a **gameplay engineering showcase**, demonstrating deep understanding of the concepts behind systems like Unreal's Gameplay Ability System and Environment Query System by reimplementing their patterns natively in Unity.
-
-```
-Player (1) + AI Teammates (2)  vs  AI Enemies (3)
-Match length: 3–5 minutes · No respawn · Elimination-based
-```
-
----
-
-## Technical Highlights
-
-### Custom Ability System (GAS-inspired)
-A full ability framework built in Unity C# without any third-party packages. Mirrors the architecture of Unreal Engine's Gameplay Ability System:
-
-- **`GameplayAbility`** — ScriptableObject base class. Handles activation, cooldowns, tag requirements, and effect application via coroutines. Cloned at grant-time so multiple characters never share cooldown state.
-- **`GameplayEffect`** — ScriptableObject modifier. Instant, Duration, and Infinite types with periodic ticking. Applies attribute changes or grants status tags.
-- **`AttributeSet`** — Six stats (`Health`, `MaxHealth`, `Armor`, `AttackDamage`, `MoveSpeed`, `AbilityCooldownRate`) as `GameplayAttribute` instances with `OnValueChanged` delegates. Pre/post modification hooks support cancellation (e.g. invulnerability).
-- **`AbilitySystemComponent`** — MonoBehaviour that grants abilities, ticks active effects, and routes coroutines.
-- **`AttributeSetConfig`** — ScriptableObject for per-role stat tuning. No magic numbers in code.
-
-### Custom Tag System
-Hash-based `GameplayTag` struct with zero runtime string allocations. `GameplayTagContainer` uses a `HashSet<GameplayTag>` with `OnTagAdded`/`OnTagRemoved` delegates — every state change is event-driven, never polled. Supports hierarchy matching (`"State"` matches `"State.LowHP"`, `"State.InCombat"`, etc.).
-
-```csharp
-// All tags defined in one place — no magic strings anywhere in the codebase
-public static readonly GameplayTag State_LowHP      = new GameplayTag("State.LowHP");
-public static readonly GameplayTag AIState_Engaging  = new GameplayTag("AIState.Engaging");
-public static readonly GameplayTag Status_Staggered  = new GameplayTag("Status.Staggered");
-```
-
-### Custom Behaviour Tree
-Code-driven BT with a **reactive priority `BTSelector`** that re-evaluates from root every tick — allowing higher-priority branches (self-preservation, player support) to interrupt mid-execution. Key nodes:
-
-| Node | Role |
+| Input | Action |
 |---|---|
-| `BTSelector` | Reactive priority — re-evaluates root each tick |
-| `BTSequence` | Run all children or fail — commits to current step |
-| `BTCondition` | Gate a subtree behind a predicate |
-| `BTAction` | Leaf node, `Func<BTContext, BTStatus>` |
-| `BTNode_UtilityDispatch` | Routes execution to whichever subtree the Utility Scorer selected |
+| WASD / Mouse | Move / look |
+| LMB / RMB | Fire / aim down sights |
+| Q / E | Ability 1 / Ability 2 |
+| R | Reload |
+| Space | Roll |
+| Shift | Sprint |
+| MMB | Ping (enemy under crosshair → focus it · elsewhere → move there · double-tap → "help me") |
 
-`BTContext` is the Blackboard equivalent — passed through every tick, holds target references, cover points, and the `SelectedAction` key written by the Utility Evaluator.
+---
 
-### Utility AI Scorer
-Teammate AI decision-making uses a weighted Utility Scoring system rather than a rigid priority queue. Every 0.25s (independent of BT tick rate), `UtilityEvaluator` scores six candidate actions and writes the winner to `BTContext`. The BT reads this key and dispatches to the matching subtree — clean separation of decision layer and execution layer.
+## The roster
 
+All six characters are fully playable and fully AI-controlled. Roles are data (`RoleCatalog`), so the player, teammates and enemies all use the same kits.
+
+| Operator | Role | Weapon | Q | E | Passive |
+|---|---|---|---|---|---|
+| Rook | Assault | SMG | Shoulder Bash: dash + stagger | Flashbang: blind in 5m | Rage Mode: +30% damage below 30% HP |
+| Vance | Support | Assault Rifle | Suppressive Cover: deployable destructible shield | Field Kit: AoE heal | Overwatch Aura: allies within 12m take 10% less damage |
+| Kira | Sniper | Sniper Rifle | Spotter: mark + share vision | Kill Shot: charged penetrating shot | Overwatch Mode: +50% damage after holding still for 2s |
+| Domino | Breacher | LMG | Suppression Fire: slows enemies | Breaching Charge: destroys cover | Armour Plating: +50 armour |
+| Echo | Medic | Carbine | Emergency Protocol: burst team heal | Combat Stim: buff an ally | Triage: automatic 15 HP heal the first time each ally drops below 20% |
+| Sable | Saboteur | Silenced Rifle | Ghost Step: brief invisibility (also on roll) | Neural Disruptor: disables abilities 5s | Opportunist: 2x damage on the first hit out of stealth |
+
+**Composition (GDD 3.2/3.3).** `TeamComposer` guarantees frontline / utility / overwatch coverage around the player's pick. Enemies mirror the player team on Normal, run two damage dealers + a sniper on Hard, and on Elite field a curated squad led by a special AI (Hunter, Tactician or Ghost).
+
+---
+
+## Systems
+
+### Ability system (GAS-style)
+- **`GameplayAbility`**: ScriptableObject, cloned per character at grant time so cooldowns are never shared. Abilities configure themselves in code (`Configure` / `BuildDefaultEffects`) and can still be overridden by authored assets. Type tags (`AbilityType.Heal`, `.Defensive`, ...) let the AI reason about *kinds* of abilities instead of specific ones.
+- **`GameplayEffect`**: Instant / Duration / Infinite with periodic ticks. Duration effects record the exact deltas they applied and revert them on expiry; re-applying refreshes instead of stacking.
+- **`AbilitySystemComponent`**: grants, slots (Q/E), activation gating by tags (staggered, dead, ability-disabled), and a **Gameplay Event channel** (`HandleGameplayEvent` / `OnGameplayEvent`) used for pings, focus fire, retreat calls and Director updates.
+- **`CombatRules`**: central damage modifiers driven purely by status tags (Marked, Fortified, Invisible opener, Stimmed ...).
+
+### Gameplay Tags
+Hash-based `GameplayTag` struct, hierarchical matching, and a `GameplayTagContainer` with add/remove delegates. Every state (`State.InCover`, `Status.Blinded`, `Role.Sniper`) is a tag, and every tag change is an event.
+
+### AI: three layers
 ```
-[Utility] RookAI — Selected: Attack (85.0)
-  Attack:       85.0 ✓
-  ShoulderBash: 10.0   ← on cooldown, range modifier applied
-  Flashbang:    0.0    ← on cooldown
-  Flank:        65.0
-  Cover:        40.0
-  Reposition:   10.0
+Perception ─┐
+            ├─► UtilityEvaluator (what to do, every 0.25s) ─► BehaviourTree (how to do it, every tick)
+ThreatScorer┘                                                    └─ AIStateMachine (mode, tag-synced)
 ```
+- **Behaviour Tree**: code-built, reactive priority root shared by every role: stagger → deployment → self-preservation (latched retreat) → pings → support → utility-dispatched combat → search → advance.
+- **Utility AI**: each `RoleAIController` registers scored actions (Fight, Take Cover, Flank, Push, Suppress, Heal Ally + its two abilities). A commitment bonus stops flip-flopping. The winning action ID dispatches to its BT subtree.
+- **Cover combat**: the AI never fights from wherever it happens to stand. `SpatialQuery.FindFiringPosition` scores points for *can shoot from it* and *can hide at it*, then the AI fights with the rhythm the spot allows: **pop-up** behind waist-high cover (crouch, stand and burst, crouch, reload while down), **peek** from tall cover (side-step out, burst, back), or short irregular strafes in the open. Positions expire, are abandoned the moment a known enemy can see the hiding spot ("They're flanking!"), and long moves are split into cover-to-cover bounds along bent routes.
+- **Shooting model** (`AIShooter`): behaviour states an intent, the shooter fires bursts at the weapon's own rate. Aim settles over time on a target that stays visible, moving and being suppressed hurt accuracy, and a distance-scaled reaction time means the AI must actually *see* you for a moment before it can fire.
+- **Suppression and reloads**: bullets passing near a character build suppression (`Status.Suppressed`: worse aim, wants cover). Magazines make reloads a tactical window for both sides.
+- **Six role controllers** (`AssaultAI`, `SupportAI`, `SniperAI`, `BreacherAI`, `MedicAI`, `SaboteurAI`) only add biases and ability scoring on top of `RoleAIController`: e.g. Rook ignores the low-HP retreat (Rage Mode), Kira holds high ground and falls back inside 15m, Domino suppresses whoever has the highest AttackDamage, Echo polls team HP every 0.5s and breaks off to heal, Sable Ghost Steps before engaging and re-stealths after kills.
+- **Perception**: sight cone + peripheral band, stealth detection range, hearing (weapon noise), damage awareness, memory, and team-shared sightings via Gameplay Events.
+- **Threat scoring** (GDD 8.1): damage dealt × 2, distance, player priority, low-HP bonus, over-targeting penalty, Marked bonus, target stickiness.
+- **Spatial queries** (EQS equivalent): scored NavMesh sampling for cover, flank points, high ground, heal positions and advance points. Every query is published for telemetry.
 
-| Action | Base | Key Modifiers |
-|---|---|---|
-| `AttackEnemy` | 50 | +20 if enemy targets player · +15 if LOS · -30 if low HP |
-| `TakeCover` | 30 | +40 if taking damage · -20 if already in cover |
-| `HealAlly` | 0 | +80 if ally < 25% HP and heal ready · +20 per extra injured |
-| `FlankEnemy` | 20 | +30 if route available · +15 if HP > 60% · -40 if Support/Medic |
-| `UseAbility` | 40 | Role-specific context modifier (e.g. bash only scores high in bash range) |
-| `Reposition` | 10 | +25 if same cover > 8s · +20 if not moving and not under fire |
+### Team play
+- **Squad coordinator**: each second it assigns `Squad.Anchor` (pins the target), `Squad.Flanker` (takes the off-angle, one per target) and `Squad.Pusher` (closes on a target that is reloading, pinned, blinded or low) as Gameplay Tags that bias utility scoring.
+- **Bounding overwatch**: in a firefight only one squad member may relocate at a time (move tokens); the others keep firing, and the mover asks for covering fire through `Event.CoverMe`, which turns into suppressive fire on the target's position.
+- **Crossfire and spacing**: firing positions are reserved per squad and scored for angle separation from team-mates on the same target.
+- **Player pressure**: if the enemy squad knows where the player is but nobody is shooting at them, the best-placed member is ordered onto the player.
+- **Callouts**: "Contact!", "Moving!", "Reloading!", "Flanking!", "Cover me!", shown above the speaker, so the coordination is readable.
+- **Focus fire** (Red team): AI announce targets; teammates comply with a probability, forced by the Tactician.
+- **Formation**: out of contact, Blue teammates escort the player in a wedge and Red advances behind a point man.
+- **Pings**: the player's only command channel. Teammates react through the same Gameplay Event handler the AI use with each other.
 
-### Threat Scoring System
-All AI — teammates and enemies — select targets using a weighted `ThreatScore` evaluated every 0.3s:
+### Combat Director (GDD 8.6)
+Moves four parameters only (aggression, coordination radius, ability frequency, retreat threshold) and announces changes as a Gameplay Event. Rules: pressure release when the player drops below 30% HP, aggression spike after a quick double kill, final push after 4 minutes. Aggression is sampled every second for telemetry.
 
-```
-ThreatScore = (DamageDealt × 2.0)
-            + DistanceWeight           // (1 - dist/maxRange) × 100
-            + PlayerPriorityBonus      // +50 if target is the player
-            + LowHPModifier            // +30 if target has State.LowHP tag
-            + TargetingPenalty         // -40 if 2+ allies already targeting
-```
+### Adaptive AI (GDD 8.5)
+`MatchPatternRecorder` writes a record per match (first kill's role, favourite zone, ability usage, survival time, result) into a session-persistent tracker. Next match the enemy adapts: the sniper relocates every 20s if you keep killing it first, one enemy pre-positions in your favourite zone, disruption is deprioritised if you rarely use abilities, initial aggression drops if you die fast, coordination widens on a win streak. The results screen tells you which rules triggered.
 
-### AI State Machine
-Two-layer architecture: high-level `AIStateMachine` (6 states) + `BehaviourTree` (execution within each state). State changes are event-driven via `GameplayTag` delegates — no polling. Each state sets a corresponding `AIState.X` tag that BT decorator conditions check. State transitions broadcast events consumed by the Combat Director and Telemetry system.
+### HUD (UI Toolkit, UXML + USS)
+The whole in-game UI is one layout (`UI/Layouts/HUD.uxml`) styled by one theme (`UI/Theme/Vanguard.uss`, all colours and sizes as USS variables). Controllers only bind to named elements and toggle classes; repeated items are built in code with theme classes, never inline styling. It shows the operator panel, squad status (reloading / pinned / flanking...), weapon and ammo, Q/E cooldowns, match clock with team pips and the Director's mood, kill feed, dynamic crosshair, hit markers, damage numbers, damage direction, low-health and suppression vignettes, teammate nameplates, AI callout bubbles, a red "!" over any enemy that has just acquired you, ping markers, and the setup / deployment / results screens.
 
-```
-Idle → Engaging → Flanking → Retreating → Supporting → Downed
-```
-
-### TeamManager
-Singleton registry for all six match characters. Exposes typed queries any system can call without actor references:
-
-```csharp
-TeamManager.Instance.GetLowestHPAlly(Team.Blue);
-TeamManager.Instance.GetAliveEnemies(Team.Red);
-TeamManager.Instance.GetTargetingCount(target, attackingTeam);
-```
-
-Syncs `GameplayTag` team tags (`Team.Blue` / `Team.Red`) on registration, ensuring tag-based team checks (`IsEnemy`) and subsystem team data stay consistent.
-
-### Rook — Implemented Ability Kit
-Full ability kit implemented end-to-end through the custom ability system:
-
-- **Shoulder Bash (Q)** — Dash 4m forward, stagger enemies in 2.5m radius for 1s. Applies `GE_Rook_Stagger` (grants `Status.Staggered` tag, blocks all AI BT processing). AI uses this as a gap-closer when target is in bash range but outside attack range.
-- **Flashbang (E)** — Camera-aimed throw, 0.75s fuse, blinds enemies in 5m radius for 2s. Applies `GE_Rook_Blind` (grants `Status.Blinded` tag, causes `BTTask_FindTarget` to return `Failure`). 
-- **Rage Mode (Passive)** — `RageModePassive` subscribes to `State.LowHP` tag via delegate. No polling. On tag addition, applies a `Multiply` modifier to `AttackDamage` (`×1.3`). Reverts on tag removal. Existing attack path picks up the buff automatically — no special casing in the attack logic.
+### Telemetry
+`TelemetryRecorder` is a pure listener: target switches, spatial queries, utility decisions, AI state changes, abilities, kills, focus fire, pings, Director changes, a positional heatmap and zone time, written as JSON to `persistentDataPath/Telemetry`. The **Telemetry Viewer** editor window shows the summary, a filterable timeline, the Director aggression curve, per-team heatmaps and each AI's decision distribution.
 
 ---
 
@@ -116,77 +104,45 @@ Full ability kit implemented end-to-end through the custom ability system:
 
 ```
 Assets/_Project/
-├── AbilitySystem/
-│   ├── Core/               GameplayAttribute, AttributeSet, AbilitySystemComponent
-│   ├── Effects/            GameplayEffect (Instant / Duration / Infinite)
-│   ├── Abilities/          GameplayAbility base + per-role concrete classes
-│   │   └── Rook/           GA_Rook_ShoulderBash, GA_Rook_Flashbang, RageModePassive
-│   └── Tags/               GameplayTag, GameplayTagContainer, GameplayTags (definitions)
+├── AbilitySystem/   Core (ASC, attributes), Effects, Tags, Abilities/<Operator>/ (GA_*, passives), RoleAbilityKit
 ├── AI/
-│   ├── BehaviourTree/      Core nodes + BTNode_UtilityDispatch + BTContext
-│   ├── StateMachine/       AIStateMachine (6 states, tag-synced)
-│   ├── Controllers/        Per-role AI MonoBehaviours (AssaultAI, ...)
-│   └── UtilityScorer/      UtilityEvaluator, ScoredAction, CommonScoringFunctions
-├── Characters/
-│   ├── CharacterBase       Damage pipeline, armour absorption, death, LowHP tag
-│   ├── PlayerCharacter     Input routing, sprint, roll, ability dispatch
-│   ├── AICharacterBase     NavMeshAgent movement, LOS, targeting, cover tracking
-│   ├── CameraController    Cinemachine OrbitalFollow, mouse-driven yaw/pitch
-│   └── PlayerShooter       Raycast fire, team check, armour absorption
-├── Systems/
-│   ├── TeamManager         Character registry, team queries, elimination, win detection
-│   ├── MatchStateManager   Idle/Deployment/Combat/Resolution lifecycle
-│   └── MatchBootstrapper   Scene-level wiring, no FindObjectOfType in production
-└── UI/                     All UI Toolkit — CrosshairUI, AbilityCooldownUI,
-                            PlayerHUD, TeamHUD, EnemyTargetHUD, KillFeedUI
+│   ├── BehaviourTrees/   nodes, BTContext (blackboard), common root, tasks
+│   ├── Controllers/      RoleAIController + six role controllers
+│   ├── UtilityScorer/    UtilityEvaluator, ScoredAction, scoring functions
+│   ├── Perception/       PerceptionComponent
+│   ├── SpatialQuery/     SpatialQuery (EQS equivalent)
+│   ├── Director/         CombatDirector, SessionPatternTracker, MatchPatternRecorder
+│   ├── Squad/            SquadCoordinator (roles, move tokens, reservations), Callouts
+│   ├── Combat/           AIShooter (bursts, aim settle, suppressive fire, reloads)
+│   └── StateMachine/     AIStateMachine
+├── Characters/      CharacterBase (damage pipeline), PlayerCharacter, AICharacterBase, RoleCatalog
+├── Combat/          WeaponProfile/Component, CoverObject, CombatRules, ThreatScorer, visuals
+├── Systems/         TeamManager, MatchStateManager, MatchBootstrapper, Match/ (composition, factory),
+│                    PingSystem/, Telemetry/, ZoneVolume, ArenaNavMeshBaker
+├── UI/              Layouts/HUD.uxml, Theme/Vanguard.uss, one controller per HUD region
+└── Editor/          ArenaBuilder (+ Upgrade Scene HUD), TelemetryViewerWindow
 ```
+
+Design rules the code follows:
+- **Tags over enums, events over polling.** Systems talk through tag delegates, C# events and Gameplay Events.
+- **Composition roots.** `MatchBootstrapper` and `CharacterFactory` are the only places that know about everything; characters are built from data with no prefabs.
+- **Observers stay observers.** Telemetry, the pattern recorder and the HUD never change gameplay state.
 
 ---
 
-## Packages Used
+## Packages
 
 | Package | Purpose |
 |---|---|
-| `com.unity.inputsystem` | New Input System — `VGInputActions` with C# class generation |
-| `com.unity.ai.navigation` | NavMesh surface baking + `NavMeshAgent` for AI movement |
-| `com.unity.cinemachine` | Third-person camera rig (OrbitalFollow) |
-| `com.unity.nuget.newtonsoft-json` | Telemetry JSON output |
-
-**No third-party gameplay packages.** All ability, AI, tag, and team systems are custom-built.
+| `com.unity.inputsystem` | Input actions with generated C# class |
+| `com.unity.ai.navigation` | NavMesh surface + agents |
+| `com.unity.cinemachine` (3.x) | Third-person follow camera |
+| `com.unity.nuget.newtonsoft-json` | Telemetry JSON |
 
 ---
 
-## Planned Systems
+## Scope
 
-| System | Description |
-|---|---|
-| Remaining AI Roles | SupportAI (Vance), SniperAI (Kira), BreacrherAI (Domino), MedicAI (Echo), SaboteurAI (Sable) |
-| Spatial Query System | Unity equivalent of EQS — scored point sampling for cover, flank routing, high ground |
-| Combat Director | Runtime aggression/pacing manager inspired by Left 4 Dead's AI Director |
-| Adaptive AI | Session-persistent player pattern tracking with per-match adjustment rules |
-| Telemetry | Match data logger + in-editor visualiser (Newtonsoft Json) |
-| Ping System | Player-to-AI tactical command events (Enemy/Position/Danger ping) |
-| Full 3v3 | Two AI teammates + three enemy AI, composition auto-assignment |
+Single-player, offline, no progression, minimal UI (GDD scope). Visuals are greybox: capsules in team colour with a role-coloured visor.
 
----
-
-## Design Document
-
-The full GDD (v2.0) is included in the repository root: [`VanguardProtocol_GDD_v2.docx`](./VanguardProtocol_GDD_v2.docx)
-
-It covers match structure, character roles, full ability designs, AI architecture, advanced systems (Threat Scoring, Combat Director, Adaptive AI, Utility AI), and current build state tracking.
-
----
-
-## Project Context
-
-This is a solo portfolio project. The goal is to demonstrate the kind of systems thinking and implementation depth expected of a junior-to-mid gameplay engineer — specifically:
-
-- Understanding **why** systems like GAS are designed the way they are, not just how to use them
-- Building **event-driven, data-driven** architecture that scales cleanly
-- Making AI that exhibits **emergent behaviour** through composable systems rather than scripted routines
-- Writing code that is **readable and justifiable** at every layer
-
----
-
-*Unity 2022.3.X LTS · Universal Render Pipeline · C# · Active development*
+*Solo portfolio project · Unity 6 · URP · C#*
