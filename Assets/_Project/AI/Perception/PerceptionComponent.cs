@@ -169,8 +169,19 @@ namespace VanguardProtocol.AI.Perception
             {
                 if (k.lastSeenTime > best) { best = k.lastSeenTime; position = k.lastKnownPosition; }
             }
-            return best > float.MinValue;
+            if (best > float.MinValue) return true;
+
+            // Recently forgotten: still worth searching for a while (BT Search branch)
+            if (Time.time - _lostLeadTime < _searchDuration) { position = _lostLead; return true; }
+            return false;
         }
+
+        /// <summary>Stop searching (the lead was checked and nobody was there).</summary>
+        public void ClearLostLead() => _lostLeadTime = -999f;
+
+        private Vector3 _lostLead;
+        private float _lostLeadTime = -999f;
+        [SerializeField] private float _searchDuration = 12f;
 
         // -- Sensing --
 
@@ -260,6 +271,7 @@ namespace VanguardProtocol.AI.Perception
                 var k = kvp.Value;
                 bool dead = k.character == null || !k.character.IsAlive;
                 bool stale = !k.visible && Time.time - k.lastSeenTime > _memoryDuration;
+                if (stale && !dead) { _lostLead = k.lastKnownPosition; _lostLeadTime = Time.time; }
                 if (dead || stale) _expired.Add(kvp.Key);
             }
             foreach (var c in _expired)

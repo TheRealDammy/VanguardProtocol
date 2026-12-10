@@ -113,6 +113,8 @@ namespace VanguardProtocol.AI.Squads
         private readonly List<AICharacterBase> _members = new List<AICharacterBase>();
         private readonly Dictionary<AICharacterBase, Vector3> _reservations = new Dictionary<AICharacterBase, Vector3>();
         private readonly Dictionary<AICharacterBase, float> _movers = new Dictionary<AICharacterBase, float>(); // mover -> token expiry
+        private readonly Dictionary<AICharacterBase, float> _moverSince = new Dictionary<AICharacterBase, float>();
+        private const float MaxContinuousMove = 8f; // a token can't be hogged by an AI that never arrives
         private readonly Dictionary<CharacterBase, AICharacterBase> _flankers = new Dictionary<CharacterBase, AICharacterBase>();
         private readonly List<AICharacterBase> _scratch = new List<AICharacterBase>();
 
@@ -128,7 +130,7 @@ namespace VanguardProtocol.AI.Squads
             if (ai == null) return;
             _members.Remove(ai);
             _reservations.Remove(ai);
-            _movers.Remove(ai);
+            EndMove(ai);
             ReleaseFlank(ai);
             ClearRoleTags(ai);
         }
@@ -176,10 +178,18 @@ namespace VanguardProtocol.AI.Squads
         public bool RequestMove(AICharacterBase ai, float maxSeconds = 4f, bool urgent = false)
         {
             if (ai == null) return false;
-            if (_movers.ContainsKey(ai)) { _movers[ai] = Time.time + maxSeconds; return true; }
+            if (_movers.ContainsKey(ai))
+            {
+                bool hogging = !urgent && _moverSince.TryGetValue(ai, out float since) && Time.time - since > MaxContinuousMove
+                               && _movers.Count >= MaxMovers;
+                if (!hogging) { _movers[ai] = Time.time + maxSeconds; return true; }
+                EndMove(ai); // let a squad-mate go; this one can queue again
+                return false;
+            }
             if (!urgent && _movers.Count >= MaxMovers) return false;
 
             _movers[ai] = Time.time + maxSeconds;
+            _moverSince[ai] = Time.time;
             if (EngagedCount >= 2 && !urgent)
             {
                 Callouts.Say(ai, CalloutType.Moving);
@@ -194,7 +204,12 @@ namespace VanguardProtocol.AI.Squads
         }
 
         public bool IsMoving(AICharacterBase ai) => ai != null && _movers.ContainsKey(ai);
-        public void EndMove(AICharacterBase ai) { if (ai != null) _movers.Remove(ai); }
+        public void EndMove(AICharacterBase ai)
+        {
+            if (ai == null) return;
+            _movers.Remove(ai);
+            _moverSince.Remove(ai);
+        }
         public int MoverCount => _movers.Count;
 
         internal void TickTokens()
@@ -203,7 +218,7 @@ namespace VanguardProtocol.AI.Squads
             _scratch.Clear();
             foreach (var kv in _movers)
                 if (kv.Key == null || !kv.Key.IsAlive || Time.time > kv.Value) _scratch.Add(kv.Key);
-            foreach (var ai in _scratch) _movers.Remove(ai);
+            foreach (var ai in _scratch) EndMove(ai);
         }
 
         // ------------------------------------------------------------------ Reservations

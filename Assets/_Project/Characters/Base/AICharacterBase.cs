@@ -98,12 +98,15 @@ namespace VanguardProtocol.Characters
         public void MoveToVia(Vector3 via, Vector3 destination)
         {
             if (_via.HasValue && (_finalDestination - destination).sqrMagnitude < 0.25f) return; // already on it
+            LastCurvedDestination = destination;
             _via = via;
             _finalDestination = destination;
             SetAgentDestination(via);
         }
 
         public bool IsTravellingVia => _via.HasValue;
+        /// <summary>Destination of the last bent route, so a route is only bent once.</summary>
+        public Vector3? LastCurvedDestination { get; private set; }
         public Vector3 FinalDestination => _via.HasValue ? _finalDestination : (Agent != null && Agent.hasPath ? Agent.destination : transform.position);
 
         /// <summary>Multiplier on the MoveSpeed attribute (sprinting between cover, walking while firing).</summary>

@@ -22,23 +22,35 @@ namespace VanguardProtocol.Characters
         public bool Ability2Pressed { get; private set; }
         public bool InteractPressed { get; private set; }
         public bool PingPressed { get; private set; }
+        public bool ReloadPressed { get; private set; }
 
 
         private VG_InputActions _inputActions;
+        // Reload is defined in code so the generated input asset doesn't need regenerating
+        private InputAction _reloadAction;
 
         private void Awake()
         {
             _inputActions = new VG_InputActions();
+            _reloadAction = new InputAction("Reload", InputActionType.Button, "<Keyboard>/r");
+            _reloadAction.AddBinding("<Gamepad>/buttonWest");
         }
 
         private void OnEnable()
         {
             _inputActions.Enable();
+            _reloadAction.Enable();
         }
 
         private void OnDisable()
         {
             _inputActions.Disable();
+            _reloadAction.Disable();
+        }
+
+        private void OnDestroy()
+        {
+            _reloadAction?.Dispose();
         }
 
         private void Update()
@@ -61,6 +73,7 @@ namespace VanguardProtocol.Characters
             Ability2Pressed = player.Ability2.WasPressedThisFrame();
             InteractPressed = player.Interact.WasPressedThisFrame();
             PingPressed = player.Ping.WasPressedThisFrame();
+            ReloadPressed = _reloadAction.WasPressedThisFrame();
         }
 
         public bool IsAbilitySlotHeld(int slot) => slot == 0 ? Ability1Held : slot == 1 && Ability2Held;

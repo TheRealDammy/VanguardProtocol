@@ -64,6 +64,7 @@ namespace VanguardProtocol.Combat
             if (_character == null || !_character.IsAlive || _mainCamera == null) return;
             if (!PlayerCharacter.CombatAllowed) return;
             if (_character.Tags.HasTag(GameplayTags.Ability_Active) && _character.Tags.HasTag(GameplayTags.State_Charging)) return;
+            if (_inputHandler.ReloadPressed) _weapon.StartReload();
             if (!_inputHandler.FireHeld || !_weapon.CanFire) return;
 
             Vector3 aimPoint = GetAimPoint();

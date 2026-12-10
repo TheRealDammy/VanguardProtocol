@@ -37,6 +37,7 @@ namespace VanguardProtocol.AI
         private const string KEY_BOUND_POINT = "Combat.BoundPoint";
         private const string KEY_SAFE_POINT = "Combat.SafePoint";
         private const string KEY_SAFE_COVER = "Combat.SafeCover";
+        private const string KEY_SAFE_TIME = "Combat.SafeTime";
         private const string KEY_FLANK_VIA = "Combat.FlankVia";
         private const string KEY_FLANK_STARTED = "Combat.FlankStarted";
         private const string KEY_PUSH_STARTED = "Combat.PushStarted";
@@ -390,6 +391,12 @@ namespace VanguardProtocol.AI
             var target = ctx.GetTarget();
             if (target == null) return BTNodeStatus.Failure;
 
+            if (ctx.TryGetData(KEY_SAFE_TIME, out float chosenAt) && Time.time - chosenAt > 8f)
+            {
+                ctx.ClearData(KEY_SAFE_POINT); // stale from an interrupted retreat to cover
+                ctx.ClearData(TIMER_SAFE_HOLD + ".set");
+            }
+
             if (!ctx.TryGetData(KEY_SAFE_POINT, out Vector3 safe))
             {
                 var result = SpatialQuery.FindCover(owner, target, owner.Perception.Known, 15f, EngagementBand.x, EngagementBand.y);
@@ -397,6 +404,7 @@ namespace VanguardProtocol.AI
                 safe = result.point;
                 ctx.SetData(KEY_SAFE_POINT, safe);
                 ctx.SetData(KEY_SAFE_COVER, result.cover);
+                ctx.SetData(KEY_SAFE_TIME, Time.time);
                 if (owner.IsTakingDamage) Callouts.Say(owner, CalloutType.TakingFire);
             }
 
@@ -581,6 +589,11 @@ namespace VanguardProtocol.AI
             float length = FlatDistance(start, destination);
             if (length < 8f || threat == null) { owner.MoveTo(destination); return; }
             if (owner.IsTravellingVia && (owner.FinalDestination - destination).sqrMagnitude < 4f) return;
+            if (owner.LastCurvedDestination.HasValue && (owner.LastCurvedDestination.Value - destination).sqrMagnitude < 4f)
+            {
+                owner.MoveTo(destination); // already bent this route once: finish it
+                return;
+            }
 
             Vector3 dir = Vector3.ProjectOnPlane(destination - start, Vector3.up).normalized;
             Vector3 side = Vector3.Cross(Vector3.up, dir);
