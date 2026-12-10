@@ -25,6 +25,7 @@ namespace VanguardProtocol.AI
         protected override bool HoldsCloseRange => true;
 
         private bool _deprioritiseDisruption;
+        private bool _targetHasKeyAbilities; // refreshed each frame; read by planned-state costs
 
         protected override void Start()
         {
@@ -33,8 +34,21 @@ namespace VanguardProtocol.AI
                                       && CombatDirector.Instance.Plan.deprioritiseDisruption;
         }
 
+        protected override void Update()
+        {
+            base.Update();
+            if (Ctx != null) _targetHasKeyAbilities = TargetHasKeyAbilities(Ctx);
+        }
+
         protected override void RegisterRoleActions()
         {
+            // Fighting an enemy that can heal or shield is harder until its abilities are shut off.
+            // Planned-state cost: a NeuralDisruptor earlier in the plan removes the surcharge.
+            System.Func<ulong, float> undisrupted = st =>
+                _targetHasKeyAbilities && !_deprioritiseDisruption && !GoapFacts.Has(st, F.Fact_TargetAbilitiesDisabled) ? 2.5f : 0f;
+            FindAction("EngageFromPosition")?.StateCost(undisrupted);
+            FindAction("AttackInOpen")?.StateCost(undisrupted);
+
             AbilityAction("GhostStep", F.Ability_Sable_GhostStep)
                 .Requires(F.Fact_HasTarget).RequiresNot(F.Fact_Invisible)
                 .Sets(F.Fact_Invisible).Sets(F.Fact_Safe)
@@ -56,14 +70,9 @@ namespace VanguardProtocol.AI
 
         protected override float RoleCostScale(GoapAction action, BTContext ctx)
         {
-            float scale = 1f;
-            if (action.Tactic == "Flank") scale *= 0.6f;
-            if (action.Tactic == "GoToFiringPosition") scale *= 1.3f;
-
-            // Fighting an enemy that can heal or shield is harder until its abilities are shut off
-            bool engaging = action.Tactic == "EngageFromPosition" || action.Tactic == "AttackInOpen";
-            if (engaging && !Fact(F.Fact_TargetAbilitiesDisabled) && TargetHasKeyAbilities(ctx) && !_deprioritiseDisruption) scale *= 1.4f;
-            return scale;
+            if (action.Tactic == "Flank") return 0.6f;
+            if (action.Tactic == "GoToFiringPosition") return 1.3f;
+            return 1f;
         }
 
         // "Retreats to stealth after each kill"

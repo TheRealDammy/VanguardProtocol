@@ -35,6 +35,8 @@ namespace VanguardProtocol.AI
         private const string TacticCover = "TakeCover";
         private const string TacticRetreat = "Retreat";
 
+        private static bool Has(ulong state, GameplayTag fact) => GoapFacts.Has(state, fact);
+
         /// <summary>Current sensed value of a fact.</summary>
         protected bool Fact(GameplayTag fact) => _goap != null && GoapFacts.Has(_goap.State, fact);
 
@@ -113,20 +115,21 @@ namespace VanguardProtocol.AI
             _goap.AddAction(GoapAction.Create("GoToFiringPosition", new BTAction("GoToFiringPosition", GoToFiringPositionTick))
                 .Requires(F.Fact_HasTarget).Requires(F.Fact_KnowsTargetPosition)
                 .Sets(F.Fact_AtFiringPosition).Sets(F.Fact_TargetInRange)
-                .Cost(2f).CostModifier(ctx => Fact(F.Fact_TargetExposed) ? 0f : 0.8f)
+                .Cost(2f).StateCost(st => Has(st, F.Fact_TargetExposed) ? 0f : 0.8f)
                 .When(_ => _specialProfile != SpecialAIProfile.Hunter)
                 .Timeout(30f));
 
             _goap.AddAction(GoapAction.Create("EngageFromPosition", new BTAction("EngageFromPosition", EngageTick))
                 .Requires(F.Fact_HasTarget).Requires(F.Fact_AtFiringPosition).Requires(F.Fact_WeaponLoaded).Requires(F.Fact_TargetInRange)
                 .Sets(F.Fact_TargetEliminated)
-                .Cost(4f).CostModifier(ctx =>
+                .Cost(4f).StateCost(st =>
                 {
                     float m = 0f;
-                    if (!Fact(F.Fact_TargetExposed)) m += 3f;     // dug in: worth breaching / flanking first
-                    if (Fact(F.Fact_TargetSuppressed)) m -= 1.5f;
-                    if (Fact(F.Fact_TargetDisabled)) m -= 2f;
-                    if (Fact(F.Fact_TargetMarked)) m -= 1f;
+                    if (!Has(st, F.Fact_TargetExposed)) m += 3f;     // dug in: worth breaching / flanking first
+                    if (Has(st, F.Fact_HasFlankAngle)) m -= 1.5f;    // ...or hitting from the side
+                    if (Has(st, F.Fact_TargetSuppressed)) m -= 1.5f;
+                    if (Has(st, F.Fact_TargetDisabled)) m -= 2f;
+                    if (Has(st, F.Fact_TargetMarked)) m -= 1f;
                     return m;
                 })
                 .Timeout(40f));
@@ -134,12 +137,13 @@ namespace VanguardProtocol.AI
             _goap.AddAction(GoapAction.Create(TacticOpen, new BTAction(TacticOpen, AttackInOpenTick))
                 .Requires(F.Fact_HasTarget).Requires(F.Fact_TargetVisible).Requires(F.Fact_WeaponLoaded)
                 .Sets(F.Fact_TargetEliminated)
-                .Cost(7f).CostModifier(ctx =>
+                .Cost(7f).StateCost(st =>
                 {
                     float m = 0f;
-                    if (Fact(F.Fact_TargetInCloseRange) && HoldsCloseRange) m -= 3f;
-                    if (Fact(F.Fact_TargetDisabled)) m -= 2f;
-                    if (!Fact(F.Fact_Safe)) m += 2f;
+                    if (Has(st, F.Fact_TargetInCloseRange) && HoldsCloseRange) m -= 3f;
+                    if (Has(st, F.Fact_TargetDisabled)) m -= 2f;
+                    if (Has(st, F.Fact_HasFlankAngle)) m -= 1.5f;
+                    if (!Has(st, F.Fact_Safe) && !Has(st, F.Fact_Invisible)) m += 2f;
                     return m;
                 })
                 .Timeout(30f));
@@ -147,7 +151,7 @@ namespace VanguardProtocol.AI
             _goap.AddAction(GoapAction.Create("Reload", new BTAction("Reload", ReloadTick))
                 .RequiresNot(F.Fact_WeaponLoaded)
                 .Sets(F.Fact_WeaponLoaded)
-                .Cost(1f).CostModifier(_ => !Fact(F.Fact_InCover) && Fact(F.Fact_TargetVisible) ? 2f : 0f)
+                .Cost(1f).StateCost(st => !Has(st, F.Fact_InCover) && Has(st, F.Fact_TargetVisible) ? 2f : 0f)
                 .Timeout(6f));
 
             _goap.AddAction(GoapAction.Create(TacticCover, new BTAction(TacticCover, TakeCoverTick))
@@ -166,8 +170,8 @@ namespace VanguardProtocol.AI
                 .Requires(F.Fact_HasTarget).Requires(F.Fact_KnowsTargetPosition).Requires(F.Fact_Healthy)
                 .RequiresNot(F.Fact_HasFlankAngle)
                 .Sets(F.Fact_HasFlankAngle).Sets(F.Fact_AtFiringPosition).Sets(F.Fact_TargetInRange)
-                .Cost(6.5f).CostModifier(ctx => (Fact(F.Fact_TargetExposed) ? 0f : -2f)
-                                                + (ctx.IsTimerActive(BTContext.TIMER_FORCE_FLANK) ? -3f : 0f)) // GDD 8.4.2 lane deconfliction
+                .Cost(6.5f).StateCost(st => Has(st, F.Fact_TargetExposed) ? 0f : -2f)
+                .CostModifier(ctx => ctx.IsTimerActive(BTContext.TIMER_FORCE_FLANK) ? -3f : 0f) // GDD 8.4.2 lane deconfliction
                 .When(ctx =>
                 {
                     var t = ctx.GetTarget();
@@ -180,13 +184,8 @@ namespace VanguardProtocol.AI
             _goap.AddAction(GoapAction.Create(TacticPush, new BTAction(TacticPush, PushTick))
                 .Requires(F.Fact_HasTarget).Requires(F.Fact_KnowsTargetPosition).Requires(F.Fact_Healthy)
                 .Sets(F.Fact_TargetInCloseRange).Sets(F.Fact_TargetVisible)
-                .Cost(5f).CostModifier(ctx =>
-                {
-                    float m = HoldsCloseRange ? 0f : 3f;
-                    if (Fact(F.Fact_TargetDisabled)) m -= 2.5f;
-                    if (Squad.IsVulnerable(ctx.GetTarget())) m -= 1.5f;
-                    return m;
-                })
+                .Cost(5f).CostModifier(ctx => (HoldsCloseRange ? 0f : 3f) + (Squad.IsVulnerable(ctx.GetTarget()) ? -1.5f : 0f))
+                .StateCost(st => Has(st, F.Fact_TargetDisabled) ? -2.5f : 0f)
                 .Timeout(8f));
 
             _goap.AddAction(GoapAction.Create("Suppress", new BTAction("Suppress", SuppressTick))
@@ -257,6 +256,13 @@ namespace VanguardProtocol.AI
                 reflex.before?.Invoke(ctx);
                 if (_ai.AbilitySystem.TryActivateAbility(reflex.tag)) return; // one per tick
             }
+        }
+
+        /// <summary>A registered action by id, so roles can extend shared actions (extra costs / conditions).</summary>
+        protected GoapAction FindAction(string id)
+        {
+            foreach (var a in _goap.Actions) if (a.Id == id) return a;
+            return null;
         }
 
         /// <summary>Role cost tuning (multiplier). Override per role.</summary>

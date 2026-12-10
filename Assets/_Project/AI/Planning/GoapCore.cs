@@ -88,6 +88,7 @@ namespace VanguardProtocol.AI.Planning
 
         private float _baseCost = 1f;
         private Func<BTContext, float> _costModifier;
+        private Func<ulong, float> _stateCost;
         private Func<BTContext, bool> _valid;
 
         private GoapAction(string id, BTNode node)
@@ -111,6 +112,20 @@ namespace VanguardProtocol.AI.Planning
             _costModifier = previous == null ? modifier : ctx => previous(ctx) + modifier(ctx);
             return this;
         }
+
+        /// <summary>
+        /// Cost that depends on the PLANNED world state at this step (not the current one), so
+        /// earlier steps can make later ones cheaper: Flashbang sets TargetDisabled, which makes the
+        /// Push after it cheap. This is what lets ability combos emerge from the planner. Stacks.
+        /// </summary>
+        public GoapAction StateCost(Func<ulong, float> cost)
+        {
+            var previous = _stateCost;
+            _stateCost = previous == null ? cost : st => previous(st) + cost(st);
+            return this;
+        }
+
+        public float CostInState(ulong plannedState) => _stateCost != null ? _stateCost(plannedState) : 0f;
 
         /// <summary>Procedural precondition: things the symbolic state can't express (range, cooldowns). Stacks (AND).</summary>
         public GoapAction When(Func<BTContext, bool> valid)
@@ -212,7 +227,7 @@ namespace VanguardProtocol.AI.Planning
                     ulong next = action.Apply(node.state);
                     if (next == node.state) continue; // changes nothing: never useful in a plan
 
-                    float g = node.g + costs[a];
+                    float g = node.g + Math.Max(0.05f, costs[a] + action.CostInState(node.state));
                     if (Visited.TryGetValue(next, out int existing))
                     {
                         if (Pool[existing].g <= g) continue;
