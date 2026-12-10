@@ -6,6 +6,7 @@ using VanguardProtocol.AI.Director;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
 using VanguardProtocol.Systems.Telemetry;
+using Cursor = UnityEngine.Cursor;
 
 namespace VanguardProtocol.UI
 {
