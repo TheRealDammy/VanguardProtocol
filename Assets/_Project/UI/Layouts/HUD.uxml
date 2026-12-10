@@ -14,6 +14,12 @@
 
         <!-- Markers projected from the world: nameplates, callouts, alerts, pings, damage numbers -->
         <ui:VisualElement name="world-layer" class="vp-layer" picking-mode="Ignore" />
+        <!-- AI debug overlay (F1): goal / action / plan above every AI -->
+        <ui:VisualElement name="debug-layer" class="vp-layer vp-hidden" picking-mode="Ignore">
+            <ui:Label class="vp-debug__hint" text="AI DEBUG  [F1]   goal | action | plan   ·   red cells in Scene view = TacticalMap danger" picking-mode="Ignore" />
+        </ui:VisualElement>
+        <!-- Off-screen indicators for teammates and spotted enemies -->
+        <ui:VisualElement name="edge-layer" class="vp-layer" picking-mode="Ignore" />
 
         <!-- Centre: damage direction, target readout, crosshair -->
         <ui:VisualElement name="damage-indicators" picking-mode="Ignore" />
@@ -48,6 +54,9 @@
                 <ui:Label name="match-timer" class="vp-match-bar__timer" text="0:00" picking-mode="Ignore" />
                 <ui:VisualElement name="red-pips" class="vp-pips" picking-mode="Ignore" />
             </ui:VisualElement>
+            <ui:VisualElement name="compass" picking-mode="Ignore">
+                <ui:VisualElement class="vp-compass__centre" picking-mode="Ignore" />
+            </ui:VisualElement>
             <ui:Label name="match-phase" class="vp-label--caps vp-match-bar__phase" text="" picking-mode="Ignore" />
         </ui:VisualElement>
 
@@ -72,6 +81,7 @@
                 <ui:VisualElement class="vp-bar__fill" picking-mode="Ignore" />
                 <ui:Label class="vp-bar__text" text="" picking-mode="Ignore" />
             </ui:VisualElement>
+            <ui:VisualElement name="player-status" class="vp-status-row" picking-mode="Ignore" />
         </ui:VisualElement>
 
         <!-- Bottom right: abilities and weapon -->

@@ -317,6 +317,9 @@ namespace VanguardProtocol.EditorTools
             AddIfMissing<KillFeedUI>(go);
             AddIfMissing<CombatFeedbackUI>(go);
             AddIfMissing<WorldMarkersUI>(go);
+            AddIfMissing<TacticalIndicatorsUI>(go);
+            AddIfMissing<CompassHUD>(go);
+            AddIfMissing<AIDebugOverlay>(go);
             AddIfMissing<MatchFlowUI>(go);
             var crosshair = AddIfMissing<CrosshairUI>(go);
             var targetHud = AddIfMissing<EnemyTargetHUD>(go);
