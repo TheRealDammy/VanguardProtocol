@@ -8,6 +8,8 @@ namespace VanguardProtocol.AI.Utility
         HealAlly,
         FlankEnemy,
         UseAbility,
-        Reposition
+        Reposition,
+        Push,
+        Suppress
     }
 }

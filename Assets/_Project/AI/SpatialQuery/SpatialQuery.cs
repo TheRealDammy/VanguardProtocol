@@ -9,6 +9,14 @@ using VanguardProtocol.Systems;
 
 namespace VanguardProtocol.AI.Spatial
 {
+    /// <summary>How an AI fights from a firing position.</summary>
+    public enum FiringStance
+    {
+        Open,   // no protection from the target: strafe and shoot
+        PopUp,  // waist-high cover: crouch to hide, stand to fire
+        Peek    // tall cover: hide behind it, side-step to fire
+    }
+
     public struct SpatialQueryResult
     {
         public string query;
@@ -17,6 +25,8 @@ namespace VanguardProtocol.AI.Spatial
         public float score;
         public int candidatesTested;
         public CoverObject cover;
+        public FiringStance stance;   // FindFiringPosition: how to fight from this point
+        public Vector3 peekPoint;     // FindFiringPosition (Peek) / FindFlankRoute (via point)
 
         public static SpatialQueryResult None(string query, int tested) => new SpatialQueryResult { query = query, found = false, candidatesTested = tested };
     }
@@ -35,7 +45,7 @@ namespace VanguardProtocol.AI.Spatial
     ///
     /// Stateless and allocation-light so every AI can call it on its own schedule.
     /// </summary>
-    public static class SpatialQuery
+    public static partial class SpatialQuery
     {
         private const float ChestHeight = 1.3f;
         private const float HeadHeight = 1.7f;

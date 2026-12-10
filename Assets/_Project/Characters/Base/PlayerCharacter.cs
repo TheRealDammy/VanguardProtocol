@@ -39,8 +39,9 @@ namespace VanguardProtocol.Characters
             _characterController = GetComponent<CharacterController>();
         }
 
-        private void Update()
+        protected override void Update()
         {
+            base.Update(); // suppression decay
             if (!IsAlive) return;
 
             HandleGravity();

@@ -23,6 +23,8 @@ namespace VanguardProtocol.AbilitySystem
         public static readonly GameplayTag State_Rolling = new GameplayTag("State.Rolling");
         public static readonly GameplayTag State_InCover = new GameplayTag("State.InCover");
         public static readonly GameplayTag State_Charging = new GameplayTag("State.Charging");
+        public static readonly GameplayTag State_Crouched = new GameplayTag("State.Crouched");     // low profile behind cover
+        public static readonly GameplayTag State_Reloading = new GameplayTag("State.Reloading");
 
         // -- Roles --
         public static readonly GameplayTag Role_Assault = new GameplayTag("Role.Assault");
@@ -43,6 +45,12 @@ namespace VanguardProtocol.AbilitySystem
         public static readonly GameplayTag Status_Stimmed = new GameplayTag("Status.Stimmed");       // Combat Stim: +damage, +speed
         public static readonly GameplayTag Status_Commanded = new GameplayTag("Status.Commanded");   // Tactician aura: +15% ATK
         public static readonly GameplayTag Status_Opportunist = new GameplayTag("Status.Opportunist"); // Next shot after stealth deals 2x
+        public static readonly GameplayTag Status_Suppressed = new GameplayTag("Status.Suppressed");   // under sustained fire: worse aim, wants cover
+
+        // -- Squad roles (assigned by SquadCoordinator, read by utility scoring) --
+        public static readonly GameplayTag Squad_Anchor = new GameplayTag("Squad.Anchor");   // holds a firing position, pins the target
+        public static readonly GameplayTag Squad_Flanker = new GameplayTag("Squad.Flanker"); // takes the off-angle for a crossfire
+        public static readonly GameplayTag Squad_Pusher = new GameplayTag("Squad.Pusher");   // closes on a weakened target
 
         // -- Ability Blocking --
         public static readonly GameplayTag Ability_Blocked = new GameplayTag("Ability.Blocked");
@@ -70,6 +78,7 @@ namespace VanguardProtocol.AbilitySystem
         public static readonly GameplayTag Event_RetreatCalled = new GameplayTag("Event.RetreatCalled");
         public static readonly GameplayTag Event_Reposition = new GameplayTag("Event.Reposition");
         public static readonly GameplayTag Event_DirectorChanged = new GameplayTag("Event.DirectorChanged");
+        public static readonly GameplayTag Event_CoverMe = new GameplayTag("Event.CoverMe");       // squad-mate is moving / reloading: suppress its target
 
         // -- Teams --
         public static readonly GameplayTag Team_Red = new GameplayTag("Team.Red");

@@ -57,7 +57,7 @@ namespace VanguardProtocol.Systems
             kit.SetRole(role);
 
             var perception = go.AddComponent<PerceptionComponent>();
-            if (role == CharacterRole.Sniper) perception.SetSightRange(45f);
+            if (role == CharacterRole.Sniper) perception.SetSightRange(80f);
 
             go.AddComponent<HealthRegenComponent>();
             go.AddComponent<StatusTintIndicator>();

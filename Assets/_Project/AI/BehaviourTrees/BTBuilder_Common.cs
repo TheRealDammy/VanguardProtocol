@@ -3,6 +3,7 @@ using UnityEngine;
 using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AI.Director;
 using VanguardProtocol.AI.Spatial;
+using VanguardProtocol.AI.Squads;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
 
@@ -63,7 +64,8 @@ namespace VanguardProtocol.AI.BehaviourTrees
                         new BTTask_Retreat(10f),
                         new BTAction("HoldInCover", ctx =>
                         {
-                            BTCombat.TryFire(ctx, 0.8f); // return fire from cover while recovering
+                            // Return fire from cover while recovering; otherwise stay low
+                            if (!BTCombat.TryFire(ctx, 0.8f) && ctx.Owner.IsInCover) ctx.Owner.SetCrouched(true);
                             return BTNodeStatus.Running;
                         })
                     })),
@@ -114,16 +116,10 @@ namespace VanguardProtocol.AI.BehaviourTrees
                         roleCombatSubtree
                     })),
 
-                // 7. Search: last known position
+                // 7. Search: last known position, then sweep around it
                 new BTCondition("HasLead",
                     ctx => ctx.Owner.Perception.TryGetMostRecentLead(out _),
-                    new BTAction("Search", ctx =>
-                    {
-                        ctx.Owner.Perception.TryGetMostRecentLead(out Vector3 lead);
-                        ctx.Owner.StateMachine.TransitionTo(AIStateType.Engaging);
-                        ctx.Owner.MoveTo(lead);
-                        return BTNodeStatus.Running;
-                    })),
+                    new BTAction("Search", Search)),
 
                 // 8. Advance towards the fight / hold
                 new BTAction("Advance", Advance)
@@ -181,10 +177,71 @@ namespace VanguardProtocol.AI.BehaviourTrees
             return lowest != null && lowest.GetHealthPercentage() < 0.3f;
         }
 
+        private const string KEY_SEARCH_LEAD = "Search.Lead";
+        private const string KEY_SEARCH_POINT = "Search.Point";
+        private const string TIMER_SEARCH_SWEEP = "Search.Sweep";
+
+        /// <summary>
+        /// Lost contact: approach the last known position along a bent route (not the straight
+        /// line the enemy last saw), then check a few points around it before giving up.
+        /// </summary>
+        private static BTNodeStatus Search(BTContext ctx)
+        {
+            var owner = ctx.Owner;
+            owner.Perception.TryGetMostRecentLead(out Vector3 lead);
+            owner.StateMachine.TransitionTo(AIStateType.Engaging);
+            owner.SetCrouched(false);
+            owner.SetSpeedMultiplier(1f);
+
+            bool newLead = !ctx.TryGetData(KEY_SEARCH_LEAD, out Vector3 knownLead) || (knownLead - lead).sqrMagnitude > 9f;
+            if (newLead)
+            {
+                ctx.SetData(KEY_SEARCH_LEAD, lead);
+                ctx.ClearData(KEY_SEARCH_POINT);
+                Callouts.Say(owner, CalloutType.LostContact);
+
+                Vector3 start = owner.transform.position;
+                Vector3 dir = Vector3.ProjectOnPlane(lead - start, Vector3.up);
+                if (dir.magnitude > 10f)
+                {
+                    Vector3 side = Vector3.Cross(Vector3.up, dir.normalized) * (Random.value > 0.5f ? 1f : -1f);
+                    Vector3 via = (start + lead) * 0.5f + side * Mathf.Min(6f, dir.magnitude * 0.25f);
+                    if (UnityEngine.AI.NavMesh.SamplePosition(via, out var hit, 3f, UnityEngine.AI.NavMesh.AllAreas))
+                    {
+                        owner.MoveToVia(hit.position, lead);
+                        return BTNodeStatus.Running;
+                    }
+                }
+                owner.MoveTo(lead);
+                return BTNodeStatus.Running;
+            }
+
+            if (Vector3.Distance(owner.transform.position, lead) > 2.5f && !ctx.HasData(KEY_SEARCH_POINT))
+            {
+                if (!owner.IsTravellingVia) owner.MoveTo(lead);
+                return BTNodeStatus.Running;
+            }
+
+            // Sweep: a new point near the lead every few seconds
+            if (!ctx.IsTimerActive(TIMER_SEARCH_SWEEP) || owner.HasReachedDestination(1f))
+            {
+                Vector3 offset = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f) * Vector3.forward * Random.Range(3f, 7f);
+                if (UnityEngine.AI.NavMesh.SamplePosition(lead + offset, out var hit, 2f, UnityEngine.AI.NavMesh.AllAreas))
+                {
+                    ctx.SetData(KEY_SEARCH_POINT, hit.position);
+                    owner.MoveTo(hit.position);
+                }
+                ctx.SetTimer(TIMER_SEARCH_SWEEP, Random.Range(2f, 3.5f));
+            }
+            return BTNodeStatus.Running;
+        }
+
         private static BTNodeStatus Advance(BTContext ctx)
         {
             var owner = ctx.Owner;
             if (!owner.StateMachine.IsInState(AIStateType.Idle)) owner.StateMachine.TransitionTo(AIStateType.Idle);
+            owner.SetCrouched(false);
+            ctx.ClearData(KEY_SEARCH_LEAD);
 
             // Rally point first (adaptive pre-position / role position), then towards the enemy team
             if (ctx.TryGetData(BTContext.KEY_RALLY_POINT, out Vector3 rally)
@@ -196,6 +253,22 @@ namespace VanguardProtocol.AI.BehaviourTrees
 
             var tm = TeamManager.Instance;
             if (tm == null) { owner.StopMoving(); return BTNodeStatus.Running; }
+
+            // Squad formation: Blue escorts the player, Red follows its point man
+            var squad = SquadCoordinator.For(owner.GetTeam());
+            if (squad != null && squad.TryGetFormationPoint(owner, out Vector3 slot, out var leader))
+            {
+                float gap = Vector3.Distance(owner.transform.position, slot);
+                if (gap > 2.5f)
+                {
+                    if (UnityEngine.AI.NavMesh.SamplePosition(slot, out var hit, 3f, UnityEngine.AI.NavMesh.AllAreas)) slot = hit.position;
+                    owner.SetSpeedMultiplier(gap > 8f ? 1.25f : 1f); // catch up, then match pace
+                    owner.MoveTo(slot);
+                }
+                else owner.StopMoving();
+                return BTNodeStatus.Running;
+            }
+            owner.SetSpeedMultiplier(0.9f); // point man moves carefully
 
             // Search pattern: drift towards the enemy team's general area (no exact positions)
             Vector3 goal = Vector3.zero;

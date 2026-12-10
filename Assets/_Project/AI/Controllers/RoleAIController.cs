@@ -5,6 +5,9 @@ using UnityEngine.AI;
 using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AbilitySystem.Abilities;
 using VanguardProtocol.AI.BehaviourTrees;
+using VanguardProtocol.AI.Combat;
+using VanguardProtocol.AI.Perception;
+using VanguardProtocol.AI.Squads;
 using VanguardProtocol.AI.Spatial;
 using VanguardProtocol.AI.Utility;
 using VanguardProtocol.Characters;
@@ -28,7 +31,7 @@ namespace VanguardProtocol.AI
     /// retreat calls, cover destruction). Role subclasses only add biases and ability scoring.
     /// </summary>
     [RequireComponent(typeof(AICharacterBase))]
-    public abstract class RoleAIController : MonoBehaviour
+    public abstract partial class RoleAIController : MonoBehaviour
     {
         [Header("Behaviour")]
         [SerializeField] protected SpecialAIProfile _specialProfile = SpecialAIProfile.None;
@@ -76,6 +79,7 @@ namespace VanguardProtocol.AI
             _bt = GetOrAdd<BehaviourTree>();
             _utility = GetOrAdd<UtilityEvaluator>();
             _weapon = GetOrAdd<WeaponComponent>();
+            _shooter = GetOrAdd<AIShooter>();
 
             var kit = GetComponent<RoleAbilityKit>();
             if (kit == null)
@@ -87,6 +91,10 @@ namespace VanguardProtocol.AI
 
         protected virtual void Start()
         {
+            _squad = SquadCoordinator.For(_ai.GetTeam());
+            if (_squad != null) _squad.Add(_ai);
+            PerceptionComponent.OnEnemyAcquired += HandleEnemyAcquired;
+
             RegisterCommonActions();
             RegisterRoleActions();
 
@@ -102,6 +110,8 @@ namespace VanguardProtocol.AI
 
         protected virtual void OnDestroy()
         {
+            PerceptionComponent.OnEnemyAcquired -= HandleEnemyAcquired;
+            if (_squad != null) _squad.Remove(_ai);
             CoverObject.OnCoverDestroyed -= HandleCoverDestroyed;
             if (TeamManager.Instance != null) TeamManager.Instance.OnTargetChanged -= HandleTacticianTargetChanged;
             if (_ai == null) return;
@@ -155,26 +165,7 @@ namespace VanguardProtocol.AI
 
         private void RegisterCommonActions()
         {
-            RegisterAction(UtilityActionType.AttackEnemy, "Attack",
-                ctx => CommonScoringFunctions.AttackEnemy(ctx) + AttackBias,
-                new BTAction("Attack", AttackTick));
-
-            RegisterAction(UtilityActionType.TakeCover, "TakeCover",
-                ctx =>
-                {
-                    if (_specialProfile == SpecialAIProfile.Hunter) return 0f; // ignores cover entirely
-                    float s = CommonScoringFunctions.TakeCover(ctx) + CoverBias;
-                    return ctx.IsTimerActive(TIMER_NO_COVER) ? s * 0.3f : s;
-                },
-                new BTAction("TakeCover", CoverTick));
-
-            RegisterAction(UtilityActionType.FlankEnemy, "Flank",
-                ctx => CommonScoringFunctions.FlankEnemy(ctx, IsSupportRole) + FlankBias,
-                new BTAction("Flank", FlankTick));
-
-            RegisterAction(UtilityActionType.Reposition, "Reposition",
-                ctx => ctx.IsTimerActive(TIMER_REPOSITIONED) ? 0f : CommonScoringFunctions.Reposition(ctx),
-                new BTAction("Reposition", RepositionTick));
+            RegisterCombatActions(); // Fight, TakeCover, Flank, Push, Suppress (RoleAIController.Combat.cs)
 
             if (_ai.AbilitySystem != null)
             {
@@ -187,150 +178,11 @@ namespace VanguardProtocol.AI
             if (_logUtilityScores) Debug.Log($"[{name}] Utility logging enabled");
         }
 
-        // ------------------------------------------------------------------ Common subtrees
-
-        /// <summary>Shoot what you can see; hold preferred range; strafe so you are not a statue.</summary>
-        protected BTNodeStatus AttackTick(BTContext ctx)
+        private void HandleEnemyAcquired(AICharacterBase observer, CharacterBase enemy)
         {
-            var target = ctx.GetTarget();
-            if (target == null) return BTNodeStatus.Failure;
-            if (!ctx.Owner.StateMachine.IsInState(AIStateType.Engaging)) ctx.Owner.StateMachine.TransitionTo(AIStateType.Engaging);
-
-            if (!BTCombat.CanShoot(ctx, out _, out _))
-            {
-                ctx.Owner.MoveTo(ctx.Owner.Perception.GetLastKnownPosition(target));
-                return BTNodeStatus.Running;
-            }
-
-            BTCombat.TryFire(ctx);
-
-            float dist = ctx.Owner.GetDistanceToTarget(target);
-            if (dist > PreferredRange * 1.25f)
-            {
-                ctx.Owner.MoveTo(target.transform.position);
-            }
-            else if (!HoldsCloseRange && dist < PreferredRange * 0.5f)
-            {
-                Vector3 away = (ctx.Owner.transform.position - target.transform.position).normalized;
-                ctx.Owner.MoveTo(SampleNavMesh(ctx.Owner.transform.position + away * 4f));
-            }
-            else if (!ctx.IsTimerActive(BTContext.TIMER_STRAFE))
-            {
-                Vector3 toTarget = Vector3.ProjectOnPlane(target.transform.position - ctx.Owner.transform.position, Vector3.up).normalized;
-                Vector3 side = Vector3.Cross(Vector3.up, toTarget) * (UnityEngine.Random.value > 0.5f ? 1f : -1f);
-                ctx.SetData(BTContext.KEY_STRAFE_POINT, SampleNavMesh(ctx.Owner.transform.position + side * UnityEngine.Random.Range(2f, 4f)));
-                ctx.SetTimer(BTContext.TIMER_STRAFE, UnityEngine.Random.Range(1.2f, 2.4f));
-                ctx.Owner.MoveTo(ctx.TryGetData<Vector3>(BTContext.KEY_STRAFE_POINT));
-            }
-            return BTNodeStatus.Running;
-        }
-
-        /// <summary>SpatialQuery cover (re-evaluated every 2s), then peek-and-fire from it.</summary>
-        protected BTNodeStatus CoverTick(BTContext ctx)
-        {
-            var owner = ctx.Owner;
-            var target = ctx.GetTarget();
-            if (target == null) return BTNodeStatus.Failure;
-
-            bool stale = !ctx.TryGetData(BTContext.KEY_COVER_QUERY_TIME, out float queried) || Time.time - queried > 2f;
-            if (!ctx.HasData(BTContext.KEY_COVER_POINT) || stale)
-            {
-                var result = SpatialQuery.FindCover(owner, target, owner.Perception.Known, 15f, PreferredRange * 0.6f, PreferredRange * 1.2f);
-                ctx.SetData(BTContext.KEY_COVER_QUERY_TIME, Time.time);
-                if (!result.found)
-                {
-                    ctx.SetTimer(TIMER_NO_COVER, 3f);
-                    return BTNodeStatus.Failure;
-                }
-                ctx.SetData(BTContext.KEY_COVER_POINT, result.point);
-                ctx.SetData(BTContext.KEY_COVER_OBJECT, result.cover);
-            }
-
-            Vector3 coverPoint = ctx.TryGetData<Vector3>(BTContext.KEY_COVER_POINT);
-            if (Vector3.Distance(owner.transform.position, coverPoint) > 1f && !ctx.IsTimerActive(BTContext.TIMER_PEEK))
-            {
-                owner.MoveTo(coverPoint);
-                BTCombat.TryFire(ctx, 0.6f);
-                return BTNodeStatus.Running;
-            }
-
-            if (!owner.IsInCover) owner.SetCover(ctx.TryGetData<CoverObject>(BTContext.KEY_COVER_OBJECT));
-
-            if (BTCombat.TryFire(ctx)) return BTNodeStatus.Running;
-
-            // Peek: step 0.9m sideways for a moment to reacquire a sightline, then tuck back in
-            if (!ctx.IsTimerActive(BTContext.TIMER_PEEK) && !ctx.IsTimerActive(TIMER_PEEK_COOLDOWN))
-            {
-                Vector3 toTarget = Vector3.ProjectOnPlane(target.transform.position - coverPoint, Vector3.up).normalized;
-                Vector3 side = Vector3.Cross(Vector3.up, toTarget) * (UnityEngine.Random.value > 0.5f ? 0.9f : -0.9f);
-                ctx.SetData(BTContext.KEY_STRAFE_POINT, SampleNavMesh(coverPoint + side));
-                ctx.SetTimer(BTContext.TIMER_PEEK, 1.2f);
-                ctx.SetTimer(TIMER_PEEK_COOLDOWN, 3.5f);
-            }
-
-            owner.MoveTo(ctx.IsTimerActive(BTContext.TIMER_PEEK) ? ctx.TryGetData<Vector3>(BTContext.KEY_STRAFE_POINT) : coverPoint);
-            return BTNodeStatus.Running;
-        }
-
-        protected BTNodeStatus FlankTick(BTContext ctx)
-        {
-            var owner = ctx.Owner;
-            var target = ctx.GetTarget();
-            if (target == null) return BTNodeStatus.Failure;
-
-            if (!ctx.TryGetData(BTContext.KEY_FLANK_POINT, out Vector3 flank))
-            {
-                var result = SpatialQuery.FindFlankPoint(owner, target, Mathf.Clamp(PreferredRange, 6f, 18f));
-                if (!result.found)
-                {
-                    ctx.SetTimer(BTContext.TIMER_FLANKED, 4f);
-                    return BTNodeStatus.Failure;
-                }
-                flank = result.point;
-                ctx.SetData(BTContext.KEY_FLANK_POINT, flank);
-            }
-
-            owner.StateMachine.TransitionTo(AIStateType.Flanking);
-            owner.MoveTo(flank);
-            BTCombat.TryFire(ctx, 0.8f);
-
-            if (Vector3.Distance(owner.transform.position, flank) <= 1.5f)
-            {
-                owner.StateMachine.TransitionTo(AIStateType.Engaging);
-                ctx.ClearData(BTContext.KEY_FLANK_POINT);
-                ctx.ClearTimer(BTContext.TIMER_FORCE_FLANK);
-                ctx.SetTimer(BTContext.TIMER_FLANKED, 6f);
-                return BTNodeStatus.Success;
-            }
-            return BTNodeStatus.Running;
-        }
-
-        protected BTNodeStatus RepositionTick(BTContext ctx)
-        {
-            var owner = ctx.Owner;
-            var target = ctx.GetTarget();
-            if (target == null) return BTNodeStatus.Failure;
-
-            if (!ctx.TryGetData(BTContext.KEY_STRAFE_POINT, out Vector3 point) || !ctx.IsTimerActive(BTContext.TIMER_STRAFE))
-            {
-                var result = SpatialQuery.FindCover(owner, target, owner.Perception.Known, 15f, PreferredRange * 0.6f, PreferredRange * 1.2f);
-                point = result.found && Vector3.Distance(result.point, owner.transform.position) > 3f
-                    ? result.point
-                    : SampleNavMesh(owner.transform.position + owner.transform.right * (UnityEngine.Random.value > 0.5f ? 4f : -4f));
-                ctx.SetData(BTContext.KEY_STRAFE_POINT, point);
-                ctx.SetTimer(BTContext.TIMER_STRAFE, 4f);
-                ctx.InvalidateCover();
-            }
-
-            owner.MoveTo(point);
-            BTCombat.TryFire(ctx, 0.8f);
-            if (Vector3.Distance(owner.transform.position, point) <= 1.2f)
-            {
-                ctx.SetTimer(TIMER_REPOSITIONED, 5f);
-                ctx.ClearTimer(BTContext.TIMER_STRAFE);
-                return BTNodeStatus.Success;
-            }
-            return BTNodeStatus.Running;
+            if (observer != _ai || _squad == null) return;
+            // First eyes on in the squad calls it
+            if (_squad.EngagedCount <= 1) Callouts.Say(_ai, CalloutType.Contact);
         }
 
         private T GetOrAdd<T>() where T : Component
@@ -390,6 +242,17 @@ namespace VanguardProtocol.AI
             {
                 if (data.target != null && data.target == ctx.GetTarget()) ctx.SetTimer(BTContext.TIMER_FORCE_FLANK, 5f);
                 _utility.EvaluateNow();
+            }
+            else if (eventTag == GameplayTags.Event_CoverMe && data.target != null)
+            {
+                // A squad-mate is moving or reloading: keep its target's head down
+                if (_ai.Perception.Knows(data.target))
+                {
+                    ctx.SetData(BTContext.KEY_FOCUS_TARGET, data.target);
+                    ctx.SetTimer(BTContext.TIMER_FOCUS, 3f);
+                    ctx.SetTimer(TIMER_COVER_ME, 3f);
+                    _utility.EvaluateNow();
+                }
             }
             else if (eventTag == GameplayTags.Event_DirectorChanged)
             {

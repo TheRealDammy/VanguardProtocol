@@ -46,7 +46,7 @@ namespace VanguardProtocol.Characters
             if (Perception == null) Perception = gameObject.AddComponent<PerceptionComponent>();
 
             Agent.speed = Attributes.moveSpeed.CurrentValue;
-            Attributes.moveSpeed.OnValueChanged += (_, newValue) => Agent.speed = newValue;
+            Attributes.moveSpeed.OnValueChanged += (_, newValue) => Agent.speed = newValue * _speedMultiplier;
         }
 
         private void Start()
@@ -87,16 +87,70 @@ namespace VanguardProtocol.Characters
 
         public void MoveTo(Vector3 destination)
         {
-            if (!CanMove) return;
-            if (_currentCover != null) SetCover(null);
+            _via = null;
+            SetAgentDestination(destination);
+        }
 
+        /// <summary>
+        /// Two-leg move: through <paramref name="via"/>, then on to <paramref name="destination"/>.
+        /// Bends routes (flanks, curved approaches) instead of walking the straight NavMesh line.
+        /// </summary>
+        public void MoveToVia(Vector3 via, Vector3 destination)
+        {
+            if (_via.HasValue && (_finalDestination - destination).sqrMagnitude < 0.25f) return; // already on it
+            _via = via;
+            _finalDestination = destination;
+            SetAgentDestination(via);
+        }
+
+        public bool IsTravellingVia => _via.HasValue;
+        public Vector3 FinalDestination => _via.HasValue ? _finalDestination : (Agent != null && Agent.hasPath ? Agent.destination : transform.position);
+
+        /// <summary>Multiplier on the MoveSpeed attribute (sprinting between cover, walking while firing).</summary>
+        public void SetSpeedMultiplier(float multiplier)
+        {
+            _speedMultiplier = Mathf.Clamp(multiplier, 0.2f, 2f);
+            if (Agent != null) Agent.speed = Attributes.moveSpeed.CurrentValue * _speedMultiplier;
+        }
+
+        private void SetAgentDestination(Vector3 destination)
+        {
+            if (!CanMove) return;
             Agent.isStopped = false;
             if (!Agent.hasPath || (Agent.destination - destination).sqrMagnitude > 0.25f)
                 Agent.SetDestination(destination);
         }
 
+        private Vector3? _via;
+        private Vector3 _finalDestination;
+        private float _speedMultiplier = 1f;
+
+        protected override void Update()
+        {
+            base.Update();
+            if (!IsAlive || Agent == null || !Agent.enabled || !Agent.isOnNavMesh) return;
+
+            // Second leg of a MoveToVia
+            if (_via.HasValue && !Agent.pathPending && (Agent.remainingDistance < 1.5f || (transform.position - _via.Value).sqrMagnitude < 2.25f))
+            {
+                _via = null;
+                SetAgentDestination(_finalDestination);
+            }
+
+            bool moving = Agent.velocity.sqrMagnitude > 0.5f;
+
+            // You can't stay crouched while running between positions
+            if (moving && IsCrouched) SetCrouched(false);
+
+            // Cover tag follows the body, not the behaviour: leaving the cover clears it
+            if (_currentCover != null && moving && !_currentCover.Bounds.Contains(transform.position)
+                && Vector3.Distance(_currentCover.Bounds.ClosestPoint(transform.position), transform.position) > 2.5f)
+                SetCover(null);
+        }
+
         public void StopMoving()
         {
+            _via = null;
             if (Agent == null || !Agent.enabled || !Agent.isOnNavMesh) return;
             Agent.isStopped = true;
             Agent.ResetPath();

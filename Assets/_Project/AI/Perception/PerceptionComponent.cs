@@ -17,6 +17,13 @@ namespace VanguardProtocol.AI.Perception
         public float lastSeenTime;
         public bool visible;          // in direct sight this sense tick
         public PerceptionSource source;
+
+        // Reaction model: an enemy must stay in sight for a short, distance-scaled moment before
+        // the AI can shoot it. Gives the player a fair window and a readable "spotted" tell.
+        public bool prevVisible;
+        public float visibleSince;
+        public float lastVisibleTime = -999f;
+        public bool acquiredAnnounced;
     }
 
     public enum PerceptionSource { Sight, Hearing, Damage, Team, Marked }
@@ -34,10 +41,16 @@ namespace VanguardProtocol.AI.Perception
     public class PerceptionComponent : MonoBehaviour
     {
         [Header("Sight")]
-        [SerializeField] private float _sightRange = 25f;
-        [SerializeField] private float _fieldOfView = 120f;
+        [SerializeField] private float _sightRange = 50f;
+        [SerializeField] private float _fieldOfView = 140f;
         [Tooltip("Outside the cone, enemies are noticed at this fraction of sight range.")]
-        [SerializeField] private float _peripheralRangeFraction = 0.5f;
+        [SerializeField] private float _peripheralRangeFraction = 0.35f;
+
+        [Header("Reaction")]
+        [Tooltip("Seconds of sight before the AI may fire: at point blank .. at max sight range.")]
+        [SerializeField] private Vector2 _reactionTime = new Vector2(0.2f, 0.8f);
+        [Tooltip("Visibility gaps shorter than this keep the reaction timer (peeking does not reset it).")]
+        [SerializeField] private float _visibilityGrace = 1.5f;
         [Tooltip("Stealthed enemies are only seen inside this distance.")]
         [SerializeField] private float _stealthDetectRange = 2.5f;
 
@@ -58,6 +71,9 @@ namespace VanguardProtocol.AI.Perception
         /// <summary>Spawner tuning (e.g. snipers see further). Call before the first sense tick.</summary>
         public void SetSightRange(float range) => _sightRange = Mathf.Max(1f, range);
         public float MemoryDuration { get => _memoryDuration; set => _memoryDuration = value; }
+
+        /// <summary>(observer, enemy): the observer has reacted and can now engage. UI shows a "spotted" tell.</summary>
+        public static event System.Action<AICharacterBase, CharacterBase> OnEnemyAcquired;
 
         /// <summary>Enemies currently remembered (seen, heard, shared or damaged-by within memory).</summary>
         public IReadOnlyList<CharacterBase> Known => _knownList;
@@ -116,6 +132,21 @@ namespace VanguardProtocol.AI.Perception
 
         public bool IsVisible(CharacterBase enemy) => enemy != null && _known.TryGetValue(enemy, out var k) && k.visible;
 
+        /// <summary>Visible and reacted to: the AI is allowed to shoot it.</summary>
+        public bool IsAcquired(CharacterBase enemy)
+        {
+            if (enemy == null || !_known.TryGetValue(enemy, out var k) || !k.visible) return false;
+            return Time.time - k.visibleSince >= ReactionTime(enemy);
+        }
+
+        private float ReactionTime(CharacterBase enemy)
+        {
+            float t = Mathf.Clamp01(Vector3.Distance(_owner.transform.position, enemy.transform.position) / Mathf.Max(1f, _sightRange));
+            float reaction = Mathf.Lerp(_reactionTime.x, _reactionTime.y, t);
+            if (_owner.Tags.HasTag(GameplayTags.Status_Suppressed)) reaction += 0.25f;
+            return reaction;
+        }
+
         public bool TryGetKnown(CharacterBase enemy, out KnownEnemy known) => _known.TryGetValue(enemy, out known);
 
         public Vector3 GetLastKnownPosition(CharacterBase enemy)
@@ -148,7 +179,7 @@ namespace VanguardProtocol.AI.Perception
             var tm = TeamManager.Instance;
             if (tm == null) return;
 
-            foreach (var k in _known.Values) k.visible = false;
+            foreach (var k in _known.Values) { k.prevVisible = k.visible; k.visible = false; }
 
             foreach (var enemy in tm.GetAliveEnemies(_owner.GetTeam()))
             {
@@ -160,6 +191,21 @@ namespace VanguardProtocol.AI.Perception
 
                 if (CanSee(enemy, ignoreStealth: false))
                     Remember(enemy, PerceptionSource.Sight, visible: true);
+            }
+
+            // Reaction bookkeeping: announce newly acquired targets, re-arm when contact is lost
+            foreach (var k in _known.Values)
+            {
+                if (!k.visible)
+                {
+                    if (Time.time - k.lastVisibleTime > _visibilityGrace) k.acquiredAnnounced = false;
+                    continue;
+                }
+                if (!k.acquiredAnnounced && IsAcquired(k.character))
+                {
+                    k.acquiredAnnounced = true;
+                    OnEnemyAcquired?.Invoke(_owner, k.character);
+                }
             }
         }
 
@@ -196,6 +242,11 @@ namespace VanguardProtocol.AI.Perception
             k.lastKnownPosition = enemy.transform.position;
             k.lastSeenTime = Time.time;
             k.source = source;
+            if (visible)
+            {
+                if (!k.prevVisible && !k.visible && Time.time - k.lastVisibleTime > _visibilityGrace) k.visibleSince = Time.time;
+                k.lastVisibleTime = Time.time;
+            }
             k.visible |= visible;
 
             if (isNew && visible) Share(enemy);
@@ -230,9 +281,12 @@ namespace VanguardProtocol.AI.Perception
 
         private void HandleDamaged(CharacterBase source, float amount)
         {
-            // Damage always reveals the attacker's position, even through stealth
-            if (source != null && AbilityCombatUtils.IsEnemy(_owner, source))
-                Remember(source, PerceptionSource.Damage, visible: false);
+            // Damage always reveals the attacker's position, even through stealth. If the shooter is
+            // in line of sight the AI reacts almost immediately (being shot is a strong stimulus).
+            if (source == null || !AbilityCombatUtils.IsEnemy(_owner, source)) return;
+            bool los = AbilityCombatUtils.HasLineOfSight(_owner.AimPoint, source);
+            Remember(source, PerceptionSource.Damage, visible: los);
+            if (los && _known.TryGetValue(source, out var k)) k.visibleSince = Mathf.Min(k.visibleSince, Time.time - _reactionTime.y);
         }
 
         private void HandleShotHeard(CharacterBase shooter, Vector3 position, float radius)

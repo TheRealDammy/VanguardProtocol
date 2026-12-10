@@ -161,15 +161,23 @@ namespace VanguardProtocol.AI.BehaviourTrees
             target = ctx.GetTarget();
             weapon = ctx.Owner.GetComponent<WeaponComponent>();
             if (!PlayerCharacter.CombatAllowed || target == null || weapon == null || !target.IsAlive) return false;
-            if (!ctx.Owner.Perception.IsVisible(target) || !ctx.Owner.HasLOS(target)) return false;
+            // Acquired = in sight long enough to have reacted (PerceptionComponent reaction model)
+            if (!ctx.Owner.Perception.IsAcquired(target) || !ctx.Owner.HasLOS(target)) return false;
             return ctx.Owner.GetDistanceToTarget(target) <= weapon.Profile.range;
         }
 
-        /// <summary>Fires if possible. Returns true when a shot was taken this tick.</summary>
+        /// <summary>
+        /// Engage if possible: hands the target to the AIShooter, which fires in bursts at the
+        /// weapon's own rate. Returns true while engaging.
+        /// </summary>
         public static bool TryFire(BTContext ctx, float accuracyMultiplier = 1f)
         {
             if (!CanShoot(ctx, out var target, out var weapon)) return false;
-            return weapon.TryFireAt(target, accuracyMultiplier);
+            var shooter = ctx.Owner.GetComponent<AI.Combat.AIShooter>();
+            if (shooter == null) return weapon.TryFireAt(target, accuracyMultiplier);
+            ctx.Owner.SetCrouched(false);
+            shooter.Engage(target, accuracyMultiplier);
+            return true;
         }
     }
 

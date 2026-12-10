@@ -32,7 +32,16 @@ namespace VanguardProtocol.Characters
         public CharacterBase LastDamageSource { get; private set; }
 
         /// <summary>World position to aim at / trace to (chest height).</summary>
-        public Vector3 AimPoint => transform.position + Vector3.up * 1.3f;
+        public Vector3 AimPoint => transform.position + Vector3.up * (IsCrouched ? CrouchedAimHeight : StandingAimHeight);
+
+        public const float StandingAimHeight = 1.3f;
+        public const float CrouchedAimHeight = 0.75f;
+        /// <summary>Low profile: collider and body shrink so shots pass over waist-high cover.</summary>
+        public bool IsCrouched { get; private set; }
+
+        /// <summary>0..1 incoming-fire pressure from near misses and hits; decays over time.</summary>
+        public float Suppression { get; private set; }
+        public event Action<CharacterBase, float> OnSuppressed; // (source, amount) per near miss
 
         // -- Events --
         public event Action<CharacterBase> OnDeath;
@@ -180,6 +189,55 @@ namespace VanguardProtocol.Characters
         {
             if (!IsAlive || healAmount <= 0f) return;
             Attributes.ApplyModification(new AttributeModification("Health", ModificationType.Additive, healAmount, source));
+        }
+
+        // -- Crouch (AI behind cover; generic so the player can use it later) --
+
+        public void SetCrouched(bool crouched)
+        {
+            if (crouched == IsCrouched || !IsAlive) return;
+            IsCrouched = crouched;
+
+            float height = crouched ? 1.15f : 2f;
+            var capsule = GetComponent<CapsuleCollider>();
+            if (capsule != null) { capsule.height = height; capsule.center = new Vector3(0f, height * 0.5f, 0f); }
+            var controller = GetComponent<CharacterController>();
+            if (controller != null) { controller.height = height; controller.center = new Vector3(0f, height * 0.5f, 0f); }
+
+            // Greybox body (CharacterFactory "Body" capsule): squash so the visual matches the hitbox
+            var body = transform.Find("Body");
+            if (body != null)
+            {
+                body.localScale = new Vector3(body.localScale.x, crouched ? 0.58f : 1f, body.localScale.z);
+                body.localPosition = new Vector3(0f, crouched ? 0.58f : 1f, 0f);
+            }
+            var visor = transform.Find("Visor");
+            if (visor != null) visor.localPosition = new Vector3(0f, crouched ? 0.98f : 1.55f, visor.localPosition.z);
+
+            if (crouched) Tags.AddTag(GameplayTags.State_Crouched);
+            else Tags.RemoveTag(GameplayTags.State_Crouched);
+        }
+
+        // -- Suppression: near misses build pressure (GDD 4.1 cover-based combat) --
+
+        private const float SuppressedThreshold = 0.55f;
+        private const float SuppressionDecayPerSecond = 0.35f;
+
+        public void AddSuppression(float amount, CharacterBase source)
+        {
+            if (!IsAlive || amount <= 0f) return;
+            // Being in cover halves the pressure: cover is how you fight under fire
+            if (Tags.HasTag(GameplayTags.State_InCover)) amount *= 0.5f;
+            Suppression = Mathf.Clamp01(Suppression + amount);
+            if (Suppression >= SuppressedThreshold) Tags.AddTag(GameplayTags.Status_Suppressed);
+            OnSuppressed?.Invoke(source, amount);
+        }
+
+        protected virtual void Update()
+        {
+            if (Suppression <= 0f) return;
+            Suppression = Mathf.Max(0f, Suppression - SuppressionDecayPerSecond * Time.deltaTime);
+            if (Suppression < SuppressedThreshold * 0.6f) Tags.RemoveTag(GameplayTags.Status_Suppressed);
         }
 
         public float GetHealthPercentage()
