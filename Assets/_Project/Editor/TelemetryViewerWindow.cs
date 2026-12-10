@@ -205,7 +205,7 @@ namespace VanguardProtocol.EditorTools
 
         private void DrawDecisions()
         {
-            EditorGUILayout.LabelField("Utility actions chosen (counted on change)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("GOAP actions executed per AI", EditorStyles.boldLabel);
             foreach (var actor in _data.utilityDecisions.OrderBy(a => a.Key))
             {
                 EditorGUILayout.LabelField(actor.Key, EditorStyles.boldLabel);

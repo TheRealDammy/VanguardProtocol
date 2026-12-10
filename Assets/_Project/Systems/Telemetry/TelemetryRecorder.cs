@@ -8,7 +8,7 @@ using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AI.BehaviourTrees;
 using VanguardProtocol.AI.Director;
 using VanguardProtocol.AI.Spatial;
-using VanguardProtocol.AI.Utility;
+using VanguardProtocol.AI.Planning;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
 
@@ -28,6 +28,7 @@ namespace VanguardProtocol.Systems.Telemetry
         [SerializeField] private float _positionSampleInterval = 0.5f;
         [SerializeField] private float _heatmapCellSize = 2f;
         [SerializeField] private int _maxEvents = 5000;
+        [Tooltip("Plans are always logged; tick this off to also log every action start.")]
         [SerializeField] private bool _logUtilityChangesOnly = true;
 
         public static string TelemetryFolder => Path.Combine(Application.persistentDataPath, "Telemetry");
@@ -36,7 +37,6 @@ namespace VanguardProtocol.Systems.Telemetry
 
         private MatchTelemetry _data;
         private readonly Dictionary<CharacterBase, CharacterSummary> _summaries = new Dictionary<CharacterBase, CharacterSummary>();
-        private readonly Dictionary<UtilityEvaluator, string> _lastUtilityPick = new Dictionary<UtilityEvaluator, string>();
         private readonly Dictionary<string, Dictionary<long, int>> _heat = new Dictionary<string, Dictionary<long, int>>();
         private readonly List<Action> _unbinders = new List<Action>();
         private float _sampleTimer;
@@ -62,7 +62,8 @@ namespace VanguardProtocol.Systems.Telemetry
             BTTask_FindTarget.OnTargetSwitched += HandleTargetSwitched;
             TeamCoordination.OnFocusFireBroadcast += HandleFocusFire;
             SpatialQuery.OnQueryCompleted += HandleSpatialQuery;
-            UtilityEvaluator.OnEvaluated += HandleUtility;
+            GoapAgent.OnPlanFormed += HandlePlan;
+            GoapAgent.OnActionStarted += HandleActionStarted;
             PlayerPingSystem.OnPing += HandlePing;
             CoverObject.OnCoverDestroyed += HandleCoverDestroyed;
 
@@ -92,7 +93,8 @@ namespace VanguardProtocol.Systems.Telemetry
             BTTask_FindTarget.OnTargetSwitched -= HandleTargetSwitched;
             TeamCoordination.OnFocusFireBroadcast -= HandleFocusFire;
             SpatialQuery.OnQueryCompleted -= HandleSpatialQuery;
-            UtilityEvaluator.OnEvaluated -= HandleUtility;
+            GoapAgent.OnPlanFormed -= HandlePlan;
+            GoapAgent.OnActionStarted -= HandleActionStarted;
             PlayerPingSystem.OnPing -= HandlePing;
             CoverObject.OnCoverDestroyed -= HandleCoverDestroyed;
 
@@ -211,20 +213,21 @@ namespace VanguardProtocol.Systems.Telemetry
             if (e != null && result.found) e.pos = ToArray(result.point);
         }
 
-        private void HandleUtility(UtilityEvaluator evaluator, ScoredAction chosen)
+        private void HandlePlan(GoapAgent agent, GoapGoal goal, IReadOnlyList<GoapAction> plan)
         {
-            if (evaluator == null || chosen == null) return;
-            string id = chosen.Id;
-            bool changed = !_lastUtilityPick.TryGetValue(evaluator, out var last) || last != id;
-            _lastUtilityPick[evaluator] = id;
-            if (_logUtilityChangesOnly && !changed) return;
+            if (agent == null || goal == null) return;
+            Log("Plan", agent.Owner, agent.Owner != null ? agent.Owner.CurrentTarget : null, agent.PlanSummary);
+        }
 
-            var owner = evaluator.GetComponent<CharacterBase>();
-            string actor = Name(owner);
+        /// <summary>Counts executed actions per AI (the viewer's "Decisions" tab).</summary>
+        private void HandleActionStarted(GoapAgent agent, GoapAction action)
+        {
+            if (agent == null || action == null) return;
+            string actor = Name(agent.Owner);
             if (!_data.utilityDecisions.TryGetValue(actor, out var counts)) _data.utilityDecisions[actor] = counts = new Dictionary<string, int>();
-            counts.TryGetValue(id, out int n);
-            counts[id] = n + 1;
-            Log("UtilityDecision", owner, null, $"{id} ({chosen.LastScore:F1})");
+            counts.TryGetValue(action.Id, out int n);
+            counts[action.Id] = n + 1;
+            if (!_logUtilityChangesOnly) Log("Action", agent.Owner, null, action.Id);
         }
 
         private void HandlePing(CharacterBase pinger, PingType type, Vector3 location, CharacterBase target)

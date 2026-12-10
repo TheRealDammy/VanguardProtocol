@@ -18,7 +18,7 @@ namespace VanguardProtocol.AI.BehaviourTrees
     ///                           then an 8s cooldown before retreating again
     ///   4. Ping: move           (player team) go where the player pinged
     ///   5. Aid / support        heal-capable AI helps the player (danger ping) or any critical ally
-    ///   6. Engage               known enemy: pick target, run the role's Utility dispatch
+    ///   6. Engage               known enemy: pick target, then the GOAP agent plans and runs actions
     ///   7. Search               head for the last known enemy position
     ///   8. Advance / idle       move towards the fight via SpatialQuery
     ///

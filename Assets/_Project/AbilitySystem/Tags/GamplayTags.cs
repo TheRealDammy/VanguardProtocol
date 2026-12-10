@@ -67,6 +67,28 @@ namespace VanguardProtocol.AbilitySystem
         public static readonly GameplayTag AbilityType_Stealth = new GameplayTag("AbilityType.Stealth");
         public static readonly GameplayTag AbilityType_Utility = new GameplayTag("AbilityType.Utility");
 
+        // -- GOAP world-state facts (AI planning; see GoapFacts) --
+        public static readonly GameplayTag Fact_HasTarget = new GameplayTag("Fact.HasTarget");
+        public static readonly GameplayTag Fact_TargetVisible = new GameplayTag("Fact.TargetVisible");
+        public static readonly GameplayTag Fact_KnowsTargetPosition = new GameplayTag("Fact.KnowsTargetPosition");
+        public static readonly GameplayTag Fact_TargetInRange = new GameplayTag("Fact.TargetInRange");
+        public static readonly GameplayTag Fact_TargetInCloseRange = new GameplayTag("Fact.TargetInCloseRange");
+        public static readonly GameplayTag Fact_TargetExposed = new GameplayTag("Fact.TargetExposed");      // not in cover
+        public static readonly GameplayTag Fact_TargetSuppressed = new GameplayTag("Fact.TargetSuppressed");
+        public static readonly GameplayTag Fact_TargetDisabled = new GameplayTag("Fact.TargetDisabled");    // blinded or staggered
+        public static readonly GameplayTag Fact_TargetMarked = new GameplayTag("Fact.TargetMarked");
+        public static readonly GameplayTag Fact_TargetAbilitiesDisabled = new GameplayTag("Fact.TargetAbilitiesDisabled");
+        public static readonly GameplayTag Fact_TargetEliminated = new GameplayTag("Fact.TargetEliminated");
+        public static readonly GameplayTag Fact_AtFiringPosition = new GameplayTag("Fact.AtFiringPosition");
+        public static readonly GameplayTag Fact_HasFlankAngle = new GameplayTag("Fact.HasFlankAngle");
+        public static readonly GameplayTag Fact_InCover = new GameplayTag("Fact.InCover");
+        public static readonly GameplayTag Fact_Safe = new GameplayTag("Fact.Safe");
+        public static readonly GameplayTag Fact_WeaponLoaded = new GameplayTag("Fact.WeaponLoaded");
+        public static readonly GameplayTag Fact_Healthy = new GameplayTag("Fact.Healthy");
+        public static readonly GameplayTag Fact_Invisible = new GameplayTag("Fact.Invisible");
+        public static readonly GameplayTag Fact_AllyNeedsHealing = new GameplayTag("Fact.AllyNeedsHealing");
+        public static readonly GameplayTag Fact_AllyHealed = new GameplayTag("Fact.AllyHealed");
+
         // -- Events (Gameplay Event channel) --
         public static readonly GameplayTag Event_FocusFire = new GameplayTag("Event.FocusFire");
         public static readonly GameplayTag Event_CoverDestroyed = new GameplayTag("Event.CoverDestroyed");

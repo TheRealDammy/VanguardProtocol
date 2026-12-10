@@ -23,8 +23,6 @@ namespace VanguardProtocol.AI.BehaviourTrees
         public const string KEY_COVER_QUERY_TIME = "CoverQueryTime";
         public const string KEY_FLANK_POINT = "FlankPoint";
         public const string KEY_ABILITY_READY = "AbilityReady";
-        public const string KEY_SELECTED_ACTION = "SelectedAction";        // UtilityActionType (category)
-        public const string KEY_SELECTED_ACTION_ID = "SelectedActionId";   // ScoredAction id (dispatch key)
         public const string KEY_FOCUS_TARGET = "FocusTarget";              // focus fire / enemy ping
         public const string KEY_PING_POSITION = "PingPosition";
         public const string KEY_RALLY_POINT = "RallyPoint";                // deployment / adaptive pre-position

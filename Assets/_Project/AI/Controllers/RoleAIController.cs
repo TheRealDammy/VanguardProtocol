@@ -7,9 +7,9 @@ using VanguardProtocol.AbilitySystem.Abilities;
 using VanguardProtocol.AI.BehaviourTrees;
 using VanguardProtocol.AI.Combat;
 using VanguardProtocol.AI.Perception;
+using VanguardProtocol.AI.Planning;
 using VanguardProtocol.AI.Squads;
 using VanguardProtocol.AI.Spatial;
-using VanguardProtocol.AI.Utility;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
 using VanguardProtocol.Systems;
@@ -26,9 +26,15 @@ namespace VanguardProtocol.AI
     }
 
     /// <summary>
-    /// Shared AI controller for every role. Builds the Utility action set and the matching BT
-    /// subtrees, plugs them into the common root and handles Gameplay Events (pings, focus fire,
-    /// retreat calls, cover destruction). Role subclasses only add biases and ability scoring.
+    /// Shared AI controller for every role. Layered decision making:
+    ///
+    ///   BT reflexes    (BTBuilder_Common) stagger, deployment, emergency retreat, ping orders
+    ///   GOAP           goals scored by utility, plans found by A* over Gameplay Tag facts
+    ///                  (RoleAIController.Goap.cs), executed as BT nodes (RoleAIController.Combat.cs)
+    ///   Squad          SquadCoordinator roles / move tokens / tactic memory bias the plan costs
+    ///   Tactical map   TacticalMap danger and enemy prediction feed the sensors and positioning
+    ///
+    /// Role subclasses add their abilities as GOAP actions (preconditions + effects) and tune costs.
     /// </summary>
     [RequireComponent(typeof(AICharacterBase))]
     public abstract partial class RoleAIController : MonoBehaviour
@@ -39,13 +45,12 @@ namespace VanguardProtocol.AI
 
         protected AICharacterBase _ai;
         protected BehaviourTree _bt;
-        protected UtilityEvaluator _utility;
+        protected GoapAgent _goap;
         protected WeaponComponent _weapon;
 
         protected BTContext Ctx => _bt != null ? _bt.Context : null;
         public SpecialAIProfile SpecialProfile => _specialProfile;
 
-        private readonly Dictionary<string, BTNode> _dispatch = new Dictionary<string, BTNode>();
         private Vector3? _pendingRally;
         private float _coordinationTimer;
         private float _auraTimer;
@@ -60,13 +65,10 @@ namespace VanguardProtocol.AI
         protected abstract CharacterRole Role { get; }
         protected virtual bool IsSupportRole => false;
         protected virtual bool HoldsCloseRange => false;   // assault doesn't back off at short range
-        protected virtual float AttackBias => 0f;
-        protected virtual float CoverBias => 0f;
-        protected virtual float FlankBias => 0f;
         protected virtual float HealRange => 8f;
         protected float PreferredRange => _weapon != null ? _weapon.Profile.preferredRange : 15f;
 
-        /// <summary>Register role abilities with <see cref="RegisterAbility"/> and any extra actions.</summary>
+        /// <summary>Add the role's abilities as GOAP actions (see <see cref="AbilityAction"/>).</summary>
         protected abstract void RegisterRoleActions();
 
         // ------------------------------------------------------------------ Lifecycle
@@ -77,7 +79,7 @@ namespace VanguardProtocol.AI
             // Explicit checks, not '??': in the Editor a missing GetComponent returns a fake-null
             // object that the null-coalescing operator treats as valid.
             _bt = GetOrAdd<BehaviourTree>();
-            _utility = GetOrAdd<UtilityEvaluator>();
+            _goap = GetOrAdd<GoapAgent>();
             _weapon = GetOrAdd<WeaponComponent>();
             _shooter = GetOrAdd<AIShooter>();
 
@@ -95,10 +97,10 @@ namespace VanguardProtocol.AI
             if (_squad != null) _squad.Add(_ai);
             PerceptionComponent.OnEnemyAcquired += HandleEnemyAcquired;
 
-            RegisterCommonActions();
+            ConfigurePlanner();   // sensor, goals, common actions (RoleAIController.Goap.cs)
             RegisterRoleActions();
 
-            _bt.Initialize(_ai, BTBuilder_Common.BuildRoot(new BTNode_UtilityDispatch(_dispatch)));
+            _bt.Initialize(_ai, BTBuilder_Common.BuildRoot(new BTNode_GoapExecute(_goap)));
 
             if (_pendingRally.HasValue) Ctx.SetData(BTContext.KEY_RALLY_POINT, _pendingRally.Value);
             ApplySpecialProfile();
@@ -111,12 +113,14 @@ namespace VanguardProtocol.AI
         protected virtual void OnDestroy()
         {
             PerceptionComponent.OnEnemyAcquired -= HandleEnemyAcquired;
+            GoapAgent.OnActionFailed -= HandleActionFailed;
             if (_squad != null) _squad.Remove(_ai);
             CoverObject.OnCoverDestroyed -= HandleCoverDestroyed;
             if (TeamManager.Instance != null) TeamManager.Instance.OnTargetChanged -= HandleTacticianTargetChanged;
             if (_ai == null) return;
             if (_ai.AbilitySystem != null) _ai.AbilitySystem.OnGameplayEvent -= HandleGameplayEvent;
             _ai.OnKill -= HandleKill;
+            _ai.OnDeath -= HandleDeathDuringAction;
         }
 
         protected virtual void Update()
@@ -132,6 +136,7 @@ namespace VanguardProtocol.AI
                     Ctx.SetTimer(BTContext.TIMER_FORCE_FLANK, 5f);
             }
 
+            UpdateReflexes();
             if (_specialProfile == SpecialAIProfile.Tactician) TickTacticianAura();
             if (_specialProfile == SpecialAIProfile.Ghost) TickGhost();
         }
@@ -147,42 +152,12 @@ namespace VanguardProtocol.AI
 
         public void SetSpecialProfile(SpecialAIProfile profile) => _specialProfile = profile;
 
-        // ------------------------------------------------------------------ Registration helpers
-
-        protected void RegisterAction(UtilityActionType type, string id, Func<BTContext, float> scorer, BTNode subtree)
-        {
-            _utility.RegisterAction(new ScoredAction(type, id, scorer));
-            _dispatch[id] = subtree;
-        }
-
-        /// <summary>Register an ability as a utility action. <paramref name="context"/> adds to the base 40.</summary>
-        protected void RegisterAbility(string id, GameplayTag abilityTag, Func<BTContext, float> context, BTNode customSubtree = null)
-        {
-            RegisterAction(UtilityActionType.UseAbility, id,
-                ctx => CommonScoringFunctions.UseAbility(ctx, abilityTag, context),
-                customSubtree ?? new BTTask_UseAbility(abilityTag));
-        }
-
-        private void RegisterCommonActions()
-        {
-            RegisterCombatActions(); // Fight, TakeCover, Flank, Push, Suppress (RoleAIController.Combat.cs)
-
-            if (_ai.AbilitySystem != null)
-            {
-                RegisterAction(UtilityActionType.HealAlly, "HealAlly",
-                    CommonScoringFunctions.HealAlly,
-                    new BTTask_SupportAlly(HealRange, 0.6f));
-            }
-
-            _utility.enabled = true;
-            if (_logUtilityScores) Debug.Log($"[{name}] Utility logging enabled");
-        }
-
         private void HandleEnemyAcquired(AICharacterBase observer, CharacterBase enemy)
         {
             if (observer != _ai || _squad == null) return;
             // First eyes on in the squad calls it
             if (_squad.EngagedCount <= 1) Callouts.Say(_ai, CalloutType.Contact);
+            _goap.RequestReplan("enemy acquired");
         }
 
         private T GetOrAdd<T>() where T : Component
@@ -206,14 +181,14 @@ namespace VanguardProtocol.AI
 
             if (eventTag == GameplayTags.Event_FocusFire)
             {
-                if (TeamCoordination.HandleFocusFire(ctx, data)) _utility.EvaluateNow();
+                if (TeamCoordination.HandleFocusFire(ctx, data)) _goap.RequestReplan("focus fire");
             }
             else if (eventTag == GameplayTags.Event_PingEnemy && data.target != null)
             {
                 _ai.Perception.ReportEnemy(data.target, data.location);
                 ctx.SetData(BTContext.KEY_FOCUS_TARGET, data.target);
                 ctx.SetTimer(BTContext.TIMER_FOCUS, 5f); // GDD 6.2: prioritise the pinged enemy for 5s
-                _utility.EvaluateNow();
+                _goap.RequestReplan(eventTag.name);
             }
             else if (eventTag == GameplayTags.Event_PingPosition)
             {
@@ -232,7 +207,7 @@ namespace VanguardProtocol.AI
                     ctx.SetData(BTContext.KEY_FOCUS_TARGET, attackers[0]);
                     ctx.SetTimer(BTContext.TIMER_FOCUS, 4f);
                 }
-                _utility.EvaluateNow();
+                _goap.RequestReplan(eventTag.name);
             }
             else if (eventTag == GameplayTags.Event_RetreatCalled)
             {
@@ -241,7 +216,7 @@ namespace VanguardProtocol.AI
             else if (eventTag == GameplayTags.Event_Reposition)
             {
                 if (data.target != null && data.target == ctx.GetTarget()) ctx.SetTimer(BTContext.TIMER_FORCE_FLANK, 5f);
-                _utility.EvaluateNow();
+                _goap.RequestReplan(eventTag.name);
             }
             else if (eventTag == GameplayTags.Event_CoverMe && data.target != null)
             {
@@ -251,12 +226,12 @@ namespace VanguardProtocol.AI
                     ctx.SetData(BTContext.KEY_FOCUS_TARGET, data.target);
                     ctx.SetTimer(BTContext.TIMER_FOCUS, 3f);
                     ctx.SetTimer(TIMER_COVER_ME, 3f);
-                    _utility.EvaluateNow();
+                    _goap.RequestReplan(eventTag.name);
                 }
             }
             else if (eventTag == GameplayTags.Event_DirectorChanged)
             {
-                _utility.EvaluateNow();
+                _goap.RequestReplan(eventTag.name);
             }
             else if (eventTag == GameplayTags.Event_CharacterEliminated && _specialProfile == SpecialAIProfile.Tactician)
             {
@@ -279,7 +254,7 @@ namespace VanguardProtocol.AI
             if (!mine && !near && _ai.CurrentCover != cover) return;
 
             ctx.InvalidateCover(); // GDD 8.3.2: immediately re-query
-            _utility.EvaluateNow();
+            _goap.RequestReplan("cover destroyed");
         }
 
         private void HandleKill(CharacterBase victim) => OnScoredKill(victim);

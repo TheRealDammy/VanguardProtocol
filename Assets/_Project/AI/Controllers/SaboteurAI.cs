@@ -1,25 +1,28 @@
 using UnityEngine;
-using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AI.BehaviourTrees;
 using VanguardProtocol.AI.Director;
+using VanguardProtocol.AI.Planning;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
+using F = VanguardProtocol.AbilitySystem.GameplayTags;
 
 namespace VanguardProtocol.AI
 {
     /// <summary>
-    /// Sable (Saboteur, GDD 5.1.3): Ghost Steps before every engagement, disrupts enemy ability
-    /// users first, and slips back into stealth after each kill.
-    /// Adaptive AI: if the player rarely uses abilities, disruption is deprioritised in favour of
-    /// aggression (the GDD assigns this rule to the "Medic"; it belongs on the disruptor role).
+    /// Sable (Saboteur, GDD 5.1.3): stealth hit-and-run and ability denial.
+    ///   GhostStep        sets Invisible (+ Safe): opener for an ambush, or an escape for Survive
+    ///   Ambush           requires Invisible: close in unseen, sets TargetInCloseRange + HasFlankAngle
+    ///   NeuralDisruptor  sets TargetAbilitiesDisabled; engaging an enemy with heals/shields costs
+    ///                    more until it's done, so the planner disrupts ability users first
+    /// Typical plan: GhostStep > Ambush > AttackInOpen (Opportunist 2x opener).
+    /// Adaptive AI: if the player rarely uses abilities, disruption gets more expensive (GDD 8.5).
     /// </summary>
     public class SaboteurAI : RoleAIController
     {
         [SerializeField] private float _disruptRange = 12f;
 
         protected override CharacterRole Role => CharacterRole.Saboteur;
-        protected override float FlankBias => 20f;
-        protected override float AttackBias => _deprioritiseDisruption ? 10f : 0f;
+        protected override bool HoldsCloseRange => true;
 
         private bool _deprioritiseDisruption;
 
@@ -32,32 +35,35 @@ namespace VanguardProtocol.AI
 
         protected override void RegisterRoleActions()
         {
-            // Ghost Step before engaging: target known but not yet in our face
-            RegisterAbility("GhostStep", GameplayTags.Ability_Sable_GhostStep, ctx =>
-            {
-                var t = ctx.GetTarget();
-                if (t == null || ctx.Owner.Tags.HasTag(GameplayTags.Status_Invisible)) return -100f;
-                float d = ctx.Owner.GetDistanceToTarget(t);
-                float score = d > 8f ? 20f : -10f;
-                if (ctx.Owner.IsTakingDamage) score += 20f; // escape tool too
-                return score;
-            });
+            AbilityAction("GhostStep", F.Ability_Sable_GhostStep)
+                .Requires(F.Fact_HasTarget).RequiresNot(F.Fact_Invisible)
+                .Sets(F.Fact_Invisible).Sets(F.Fact_Safe)
+                .Cost(1.5f);
 
-            // Neural Disruptor: enemy ability users first (healers, shields, snipers)
-            RegisterAbility("NeuralDisruptor", GameplayTags.Ability_Sable_NeuralDisruptor, ctx =>
-            {
-                var t = ctx.GetTarget();
-                if (t == null || !ctx.Owner.Perception.IsVisible(t) || ctx.Owner.GetDistanceToTarget(t) > _disruptRange) return -100f;
-                if (t.Tags.HasTag(GameplayTags.Status_AbilityDisabled)) return -100f;
+            _goap.AddAction(GoapAction.Create("Ambush", new BTAction("Ambush", PushTick))
+                .Requires(F.Fact_HasTarget).Requires(F.Fact_KnowsTargetPosition).Requires(F.Fact_Invisible)
+                .Sets(F.Fact_TargetInCloseRange).Sets(F.Fact_HasFlankAngle).Sets(F.Fact_TargetVisible)
+                .Cost(1.5f)
+                .AsTactic("Ambush")
+                .Timeout(8f));
 
-                float score = 5f;
-                var asc = t.AbilitySystem;
-                if (asc != null && (asc.HasAbilityOfType(GameplayTags.AbilityType_Heal) || asc.HasAbilityOfType(GameplayTags.AbilityType_Defensive)))
-                    score += 25f;
-                if (t is PlayerCharacter) score += 10f;
-                if (_deprioritiseDisruption) score -= 35f;
-                return score;
-            });
+            AbilityAction("NeuralDisruptor", F.Ability_Sable_NeuralDisruptor)
+                .Requires(F.Fact_HasTarget).Requires(F.Fact_TargetVisible).RequiresNot(F.Fact_TargetAbilitiesDisabled)
+                .Sets(F.Fact_TargetAbilitiesDisabled)
+                .Cost(1.5f).CostModifier(_ => _deprioritiseDisruption ? 3f : 0f)
+                .When(ctx => ctx.Owner.GetDistanceToTarget(ctx.GetTarget()) <= _disruptRange && TargetHasKeyAbilities(ctx));
+        }
+
+        protected override float RoleCostScale(GoapAction action, BTContext ctx)
+        {
+            float scale = 1f;
+            if (action.Tactic == "Flank") scale *= 0.6f;
+            if (action.Tactic == "GoToFiringPosition") scale *= 1.3f;
+
+            // Fighting an enemy that can heal or shield is harder until its abilities are shut off
+            bool engaging = action.Tactic == "EngageFromPosition" || action.Tactic == "AttackInOpen";
+            if (engaging && !Fact(F.Fact_TargetAbilitiesDisabled) && TargetHasKeyAbilities(ctx) && !_deprioritiseDisruption) scale *= 1.4f;
+            return scale;
         }
 
         // "Retreats to stealth after each kill"
@@ -65,7 +71,7 @@ namespace VanguardProtocol.AI
         {
             if (Ctx == null) return;
             Ctx.SetTimer(BTContext.TIMER_RETREAT, 3f);
-            _ai.AbilitySystem.TryActivateAbility(GameplayTags.Ability_Sable_GhostStep);
+            _ai.AbilitySystem.TryActivateAbility(F.Ability_Sable_GhostStep);
         }
     }
 }

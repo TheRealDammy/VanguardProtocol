@@ -10,6 +10,7 @@ using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AbilitySystem.Abilities;
 using VanguardProtocol.AI.Director;
 using VanguardProtocol.AI.Squads;
+using VanguardProtocol.AI.Tactics;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
 using VanguardProtocol.Systems;
@@ -177,6 +178,7 @@ namespace VanguardProtocol.EditorTools
             root.AddComponent<MatchPatternRecorder>();
             root.AddComponent<TelemetryRecorder>();
             root.AddComponent<SquadCoordinator>();
+            root.AddComponent<TacticalMap>();
             root.AddComponent<MatchBootstrapper>();
         }
 
@@ -286,6 +288,7 @@ namespace VanguardProtocol.EditorTools
             // Squad tactics live on the match root if there is one
             var match = Object.FindAnyObjectByType<TeamManager>();
             if (match != null && match.GetComponent<SquadCoordinator>() == null) match.gameObject.AddComponent<SquadCoordinator>();
+            if (match != null && match.GetComponent<TacticalMap>() == null) match.gameObject.AddComponent<TacticalMap>();
 
             EditorSceneManager.MarkSceneDirty(go.scene);
             Debug.Log("[ArenaBuilder] HUD upgraded: HUD.uxml assigned and controllers added. Save the scene.", go);

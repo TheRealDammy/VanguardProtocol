@@ -245,6 +245,31 @@ namespace VanguardProtocol.AI.Squads
             }
         }
 
+        // ------------------------------------------------------------------ Tactic memory (in-match learning)
+
+        private readonly Dictionary<string, float> _tacticPenalty = new Dictionary<string, float>();
+        private readonly Dictionary<string, float> _tacticPenaltyTime = new Dictionary<string, float>();
+        private const float TacticMemorySeconds = 60f;
+
+        /// <summary>
+        /// The player punished this tactic (someone died or bailed out under fire while doing it).
+        /// The whole squad finds it more expensive for a while, so the next attempt looks different.
+        /// </summary>
+        public void PunishTactic(string tactic, float amount)
+        {
+            if (string.IsNullOrEmpty(tactic)) return;
+            _tacticPenalty[tactic] = TacticPenalty(tactic) - 1f + amount;
+            _tacticPenaltyTime[tactic] = Time.time;
+        }
+
+        /// <summary>Cost multiplier >= 1 for a tactic, decaying linearly back to 1 over a minute.</summary>
+        public float TacticPenalty(string tactic)
+        {
+            if (string.IsNullOrEmpty(tactic) || !_tacticPenalty.TryGetValue(tactic, out float penalty)) return 1f;
+            float age = Time.time - _tacticPenaltyTime[tactic];
+            return 1f + penalty * Mathf.Clamp01(1f - age / TacticMemorySeconds);
+        }
+
         // ------------------------------------------------------------------ Flank slots
 
         public bool TryClaimFlank(AICharacterBase ai, CharacterBase target)

@@ -1,57 +1,70 @@
 ﻿using UnityEngine;
-using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AI.BehaviourTrees;
+using VanguardProtocol.AI.Planning;
 using VanguardProtocol.Characters;
-using VanguardProtocol.Combat;
+using F = VanguardProtocol.AbilitySystem.GameplayTags;
 
 namespace VanguardProtocol.AI
 {
     /// <summary>
-    /// Rook (Assault, GDD 5.1.3): closes distance aggressively and flanks. With Rage Mode active
-    /// (low HP) it fights harder instead of retreating: the low-HP retreat is suppressed and
-    /// attack scoring rises.
+    /// Rook (Assault, GDD 5.1.3): closes distance and fights up close. Rage Mode means low HP makes
+    /// it more aggressive, not less (Survive priority halved, BT retreat suppressed).
+    /// Abilities are planner actions, so they're used as steps toward a kill:
+    ///   Flashbang     sets TargetDisabled  -> makes Push and AttackInOpen cheap
+    ///   ShoulderBash  sets TargetDisabled  (close range gap-closer)
+    /// Typical plan: Flashbang > Push > AttackInOpen.
     /// </summary>
     public class AssaultAI : RoleAIController
     {
         [Header("Assault")]
-        [SerializeField] private float _bashMinRange = 4f;
-        [SerializeField] private float _bashMaxRange = 8f;
+        [SerializeField] private float _bashMinRange = 3f;
+        [SerializeField] private float _bashMaxRange = 9f;
+        [SerializeField] private float _flashMaxRange = 14f;
 
         protected override CharacterRole Role => CharacterRole.Assault;
         protected override bool HoldsCloseRange => true;
-        protected override float AttackBias => _ai.Tags.HasTag(GameplayTags.State_LowHealth) ? 25f : 10f;
-        protected override float CoverBias => -10f;
-        protected override float FlankBias => 10f;
 
         protected override void Start()
         {
             base.Start();
-            Ctx.SetData(BTContext.KEY_IGNORE_LOW_HP, true); // Rage Mode: becomes more aggressive at low HP
+            Ctx.SetData(BTContext.KEY_IGNORE_LOW_HP, true); // Rage Mode
         }
 
         protected override void RegisterRoleActions()
         {
-            // Shoulder Bash: gap closer + stagger, only in its range band
-            RegisterAbility("ShoulderBash", GameplayTags.Ability_Rook_ShoulderBash, ctx =>
-            {
-                var t = ctx.GetTarget();
-                if (t == null || !ctx.Owner.Perception.IsVisible(t)) return -100f;
-                float d = ctx.Owner.GetDistanceToTarget(t);
-                return d >= _bashMinRange && d <= _bashMaxRange ? 25f : -100f;
-            });
+            AbilityAction("ShoulderBash", F.Ability_Rook_ShoulderBash)
+                .Requires(F.Fact_HasTarget).Requires(F.Fact_TargetVisible).Requires(F.Fact_TargetInCloseRange)
+                .RequiresNot(F.Fact_TargetDisabled)
+                .Sets(F.Fact_TargetDisabled)
+                .Cost(1.5f)
+                .When(ctx => InBand(ctx, _bashMinRange, _bashMaxRange));
 
-            // Flashbang: blind a visible target that's beyond SMG range or dug into cover
-            RegisterAbility("Flashbang", GameplayTags.Ability_Rook_Flashbang, ctx =>
+            AbilityAction("Flashbang", F.Ability_Rook_Flashbang)
+                .Requires(F.Fact_HasTarget).Requires(F.Fact_KnowsTargetPosition)
+                .RequiresNot(F.Fact_TargetDisabled)
+                .Sets(F.Fact_TargetDisabled)
+                .Cost(2.5f)
+                .When(ctx => InBand(ctx, 4f, _flashMaxRange) && ctx.Owner.HasLOS(ctx.GetTarget()));
+        }
+
+        protected override float RoleCostScale(GoapAction action, BTContext ctx)
+        {
+            switch (action.Tactic)
             {
-                var t = ctx.GetTarget();
-                if (t == null || !ctx.Owner.Perception.IsVisible(t)) return -100f;
-                float d = ctx.Owner.GetDistanceToTarget(t);
-                if (d > 12f) return -100f;
-                float score = d > PreferredRange ? 20f : 0f;
-                if (t.Tags.HasTag(GameplayTags.State_InCover)) score += 15f;
-                if (t.Tags.HasTag(GameplayTags.Status_Blinded)) score -= 100f;
-                return score;
-            });
+                case "Push": return 0.6f;
+                case "AttackInOpen": return 0.75f;
+                case "GoToFiringPosition": return 1.3f;
+                case "TakeCover": return 1.5f;
+                default: return 1f;
+            }
+        }
+
+        private static bool InBand(BTContext ctx, float min, float max)
+        {
+            var t = ctx.GetTarget();
+            if (t == null) return false;
+            float d = ctx.Owner.GetDistanceToTarget(t);
+            return d >= min && d <= max;
         }
     }
 }

@@ -19,7 +19,7 @@ namespace VanguardProtocol.Systems.Telemetry
         public List<CharacterSummary> characters = new List<CharacterSummary>();
         public List<TelemetryEvent> events = new List<TelemetryEvent>();
         public List<float[]> aggressionCurve = new List<float[]>();       // [time, aggression]
-        public Dictionary<string, Dictionary<string, int>> utilityDecisions = new Dictionary<string, Dictionary<string, int>>(); // actor -> actionId -> times chosen
+        public Dictionary<string, Dictionary<string, int>> utilityDecisions = new Dictionary<string, Dictionary<string, int>>(); // actor -> GOAP action id -> times executed (name kept for file compatibility)
         public Dictionary<string, Dictionary<string, float>> zoneTime = new Dictionary<string, Dictionary<string, float>>();     // team -> zone -> seconds
         public Heatmap heatmap = new Heatmap();
         public int droppedEvents;

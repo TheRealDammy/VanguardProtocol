@@ -4,14 +4,17 @@ using VanguardProtocol.AI.BehaviourTrees;
 using VanguardProtocol.AI.Combat;
 using VanguardProtocol.AI.Spatial;
 using VanguardProtocol.AI.Squads;
-using VanguardProtocol.AI.Utility;
+using VanguardProtocol.AI.Tactics;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
+using VanguardProtocol.Systems;
 
 namespace VanguardProtocol.AI
 {
     /// <summary>
-    /// Combat behaviours shared by every role. The core idea: an AI never fights from wherever it
+    /// Combat behaviours shared by every role, as the BT nodes behind GOAP actions. Each tick
+    /// returns Running while working, Success when its effect is achieved, Failure when it can't
+    /// be (the agent then replans). The core idea: an AI never fights from wherever it
     /// happens to be standing. It asks SpatialQuery.FindFiringPosition for a spot it can shoot
     /// from AND hide at, earns a squad move token, bounds there cover-to-cover, then fights with
     /// the rhythm the position allows:
@@ -27,7 +30,7 @@ namespace VanguardProtocol.AI
     public abstract partial class RoleAIController
     {
         // -- Blackboard keys owned by the combat behaviours --
-        private const string KEY_STANCE = "Combat.Stance";
+        protected const string KEY_STANCE = "Combat.Stance";
         private const string KEY_PEEK_POINT = "Combat.PeekPoint";
         private const string KEY_POS_ARRIVED = "Combat.Arrived";
         private const string KEY_POS_EXPIRES = "Combat.Expires";
@@ -41,6 +44,8 @@ namespace VanguardProtocol.AI
         private const string KEY_FLANK_VIA = "Combat.FlankVia";
         private const string KEY_FLANK_STARTED = "Combat.FlankStarted";
         private const string KEY_PUSH_STARTED = "Combat.PushStarted";
+        private const string KEY_LAST_SHOT_CHANCE = "Combat.LastShotChance";
+        private const string KEY_SUPPRESS_STARTED = "Combat.SuppressStarted";
 
         private const string TIMER_PHASE = "Combat.Phase";
         private const string TIMER_REQUERY = "Combat.Requery";
@@ -58,77 +63,147 @@ namespace VanguardProtocol.AI
         /// <summary>Seconds a position is held before the AI considers relocating.</summary>
         protected virtual Vector2 PositionHoldTime => _ai.Tags.HasTag(GameplayTags.Squad_Anchor) ? new Vector2(12f, 18f) : new Vector2(7f, 12f);
 
-        // ------------------------------------------------------------------ Registration
-
-        private void RegisterCombatActions()
-        {
-            RegisterAction(UtilityActionType.AttackEnemy, "Fight",
-                ctx => CommonScoringFunctions.Fight(ctx) + AttackBias,
-                new BTAction("Fight", FightTick));
-
-            RegisterAction(UtilityActionType.TakeCover, "TakeCover",
-                ctx =>
-                {
-                    if (_specialProfile == SpecialAIProfile.Hunter) return 0f; // ignores cover entirely
-                    float s = CommonScoringFunctions.TakeCover(ctx) + CoverBias;
-                    return ctx.IsTimerActive(TIMER_NO_COVER) ? s * 0.3f : s;
-                },
-                new BTAction("TakeCover", TakeCoverTick));
-
-            RegisterAction(UtilityActionType.FlankEnemy, "Flank",
-                ctx => CommonScoringFunctions.FlankEnemy(ctx, IsSupportRole, _squad) + FlankBias,
-                new BTAction("Flank", FlankTick));
-
-            RegisterAction(UtilityActionType.Push, "Push",
-                ctx => CommonScoringFunctions.Push(ctx, HoldsCloseRange) + (_specialProfile == SpecialAIProfile.Hunter ? 20f : 0f),
-                new BTAction("Push", PushTick));
-
-            RegisterAction(UtilityActionType.Suppress, "Suppress",
-                CommonScoringFunctions.Suppress,
-                new BTAction("Suppress", SuppressTick));
-        }
-
         // ------------------------------------------------------------------ Fight
 
-        protected BTNodeStatus FightTick(BTContext ctx)
+        /// <summary>GOAP GoToFiringPosition: query a firing position (if none) and travel to it. Success on arrival.</summary>
+        protected BTNodeStatus GoToFiringPositionTick(BTContext ctx)
         {
             var owner = ctx.Owner;
             var target = ctx.GetTarget();
             if (target == null) return BTNodeStatus.Failure;
             if (!owner.StateMachine.IsInState(AIStateType.Engaging)) owner.StateMachine.TransitionTo(AIStateType.Engaging);
 
-            // The Hunter doesn't do cover: it just hunts
-            if (_specialProfile == SpecialAIProfile.Hunter) return OpenFight(ctx, target);
+            if (!ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 position))
+            {
+                if (ctx.IsTimerActive(TIMER_REQUERY)) return BTNodeStatus.Running;
+                ctx.SetTimer(TIMER_REQUERY, 1f);
+                if (!QueryFiringPosition(ctx, target, owner.transform.position, 14f)) return BTNodeStatus.Failure;
+                position = ctx.TryGetData<Vector3>(BTContext.KEY_COVER_POINT);
+            }
 
-            bool hasPosition = ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 position);
-            bool expired = hasPosition && ctx.TryGetData(KEY_POS_EXPIRES, out float expires) && Time.time > expires;
+            if (FlatDistance(owner.transform.position, position) <= 1f)
+            {
+                Arrive(ctx, position);
+                return BTNodeStatus.Success;
+            }
+            return TravelToPosition(ctx, target, position);
+        }
 
-            if ((!hasPosition || expired) && !ctx.IsTimerActive(TIMER_REQUERY))
+        /// <summary>
+        /// GOAP EngageFromPosition: fight from the reached position with its stance rhythm.
+        /// Success when the target dies. Clearing the position (flanked, useless, expired for a
+        /// better one) makes AtFiringPosition false, so the agent replans a move.
+        /// </summary>
+        protected BTNodeStatus EngageTick(BTContext ctx)
+        {
+            var owner = ctx.Owner;
+            var target = ctx.GetTarget();
+            if (target == null || !target.IsAlive) return BTNodeStatus.Success;
+            if (!ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 position)) return BTNodeStatus.Failure;
+            if (FlatDistance(owner.transform.position, position) > 1.5f) return BTNodeStatus.Failure;
+            if (!owner.StateMachine.IsInState(AIStateType.Engaging)) owner.StateMachine.TransitionTo(AIStateType.Engaging);
+            if (!ctx.HasData(KEY_POS_ARRIVED)) Arrive(ctx, position);
+
+            // Held long enough: is there a clearly better spot now? (same spot = stay)
+            if (ctx.TryGetData(KEY_POS_EXPIRES, out float expires) && Time.time > expires && !ctx.IsTimerActive(TIMER_REQUERY))
             {
                 ctx.SetTimer(TIMER_REQUERY, 1f);
-                var band = EngagementBand;
-                var result = SpatialQuery.FindFiringPosition(owner, target, owner.Perception.Known, band.x, band.y, 14f,
-                    hasPosition ? position : owner.transform.position);
-                if (result.found)
+                if (!QueryFiringPosition(ctx, target, position, 14f)) ctx.SetData(KEY_POS_EXPIRES, Time.time + 4f);
+                if (FlatDistance(owner.transform.position, ctx.TryGetData<Vector3>(BTContext.KEY_COVER_POINT)) > 1.5f)
                 {
-                    bool same = hasPosition && (result.point - position).sqrMagnitude < 2.25f;
-                    SetFiringPosition(ctx, result, keepArrival: same);
-                    position = result.point;
-                    hasPosition = true;
-                }
-                else if (expired)
-                {
-                    ctx.SetData(KEY_POS_EXPIRES, Time.time + 4f); // nothing better: stay a little longer
+                    Callouts.Say(owner, CalloutType.Moving);
+                    return BTNodeStatus.Failure; // new position chosen: replan the move
                 }
             }
 
-            if (!hasPosition) return OpenFight(ctx, target);
-
-            float distance = FlatDistance(owner.transform.position, position);
-            if (distance > 1f) return TravelToPosition(ctx, target, position);
-
             return HoldPosition(ctx, target, position);
         }
+
+        /// <summary>GOAP AttackInOpen: no cover, just fight. Fails if the target stays out of sight.</summary>
+        protected BTNodeStatus AttackInOpenTick(BTContext ctx)
+        {
+            var target = ctx.GetTarget();
+            if (target == null || !target.IsAlive) return BTNodeStatus.Success;
+            if (!ctx.Owner.StateMachine.IsInState(AIStateType.Engaging)) ctx.Owner.StateMachine.TransitionTo(AIStateType.Engaging);
+
+            if (BTCombat.CanShoot(ctx, out _, out _)) ctx.SetData(KEY_LAST_SHOT_CHANCE, Time.time);
+            else if (Time.time - ctx.TryGetData<float>(KEY_LAST_SHOT_CHANCE) > 2.5f) return BTNodeStatus.Failure;
+
+            OpenFight(ctx, target);
+            return BTNodeStatus.Running;
+        }
+
+        /// <summary>GOAP Reload: reload now, from cover if we have it.</summary>
+        protected BTNodeStatus ReloadTick(BTContext ctx)
+        {
+            var owner = ctx.Owner;
+            var weapon = _shooter.Weapon;
+            if (weapon == null) return BTNodeStatus.Failure;
+            _shooter.CeaseFire();
+            owner.StopMoving();
+            if (owner.IsInCover) owner.SetCrouched(true);
+
+            if (weapon.IsReloading) return BTNodeStatus.Running;
+            if (weapon.AmmoFraction >= 0.99f) return BTNodeStatus.Success;
+            return weapon.StartReload() ? BTNodeStatus.Running : BTNodeStatus.Failure;
+        }
+
+        /// <summary>GOAP Investigate: go where the target is predicted to be (TacticalMap), carefully.</summary>
+        protected BTNodeStatus InvestigateTick(BTContext ctx)
+        {
+            var owner = ctx.Owner;
+            var target = ctx.GetTarget();
+            if (target == null) return BTNodeStatus.Failure;
+            if (owner.Perception.IsAcquired(target)) return BTNodeStatus.Success;
+
+            var map = TacticalMap.Instance;
+            Vector3 predicted = map != null ? map.PredictPosition(owner.GetTeam(), target, 1f) : owner.Perception.GetLastKnownPosition(target);
+            Vector3 toMe = Vector3.ProjectOnPlane(owner.transform.position - predicted, Vector3.up).normalized;
+            Vector3 goal = SampleNavMesh(predicted + toMe * Mathf.Clamp(PreferredRange * 0.5f, 4f, 10f));
+
+            if (_squad != null && !_squad.RequestMove(owner, 4f)) { owner.StopMoving(); return BTNodeStatus.Running; }
+            owner.SetCrouched(false);
+            owner.SetSpeedMultiplier(0.9f); // careful
+            MoveCurved(owner, goal, target);
+
+            if (FlatDistance(owner.transform.position, goal) < 1.5f)
+            {
+                if (_squad != null) _squad.EndMove(owner);
+                return BTNodeStatus.Failure; // nothing here: the planner tries something else
+            }
+            return BTNodeStatus.Running;
+        }
+
+        /// <summary>Choose a firing position near <paramref name="around"/>. Roles can override (sniper: high ground).</summary>
+        protected virtual bool QueryFiringPosition(BTContext ctx, CharacterBase target, Vector3 around, float radius)
+        {
+            var band = EngagementBand;
+            var result = SpatialQuery.FindFiringPosition(ctx.Owner, target, ctx.Owner.Perception.Known, band.x, band.y, radius, around);
+            if (!result.found) return false;
+            bool same = ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 current) && (result.point - current).sqrMagnitude < 2.25f;
+            SetFiringPosition(ctx, result, keepArrival: same);
+            return true;
+        }
+
+        private void Arrive(BTContext ctx, Vector3 position)
+        {
+            var owner = ctx.Owner;
+            owner.SetSpeedMultiplier(1f);
+            if (_squad != null) { _squad.EndMove(owner); _squad.Reserve(owner, position); }
+            ctx.ClearData(KEY_BOUND_POINT);
+            if (ctx.HasData(KEY_POS_ARRIVED)) return;
+
+            ctx.SetData(KEY_POS_ARRIVED, Time.time);
+            var hold = PositionHoldTime;
+            ctx.SetData(KEY_POS_EXPIRES, Time.time + Random.Range(hold.x, hold.y));
+            ctx.SetData(KEY_FAILED_POPS, 0);
+            var cover = ctx.TryGetData<CoverObject>(BTContext.KEY_COVER_OBJECT);
+            if (cover != null) owner.SetCover(cover);
+        }
+
+        /// <summary>True when standing on the current firing position (GOAP fact AtFiringPosition).</summary>
+        protected bool IsAtFiringPosition(BTContext ctx)
+            => ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 p) && FlatDistance(ctx.Owner.transform.position, p) <= 1.5f;
 
         private BTNodeStatus TravelToPosition(BTContext ctx, CharacterBase target, Vector3 position)
         {
@@ -183,20 +258,6 @@ namespace VanguardProtocol.AI
         private BTNodeStatus HoldPosition(BTContext ctx, CharacterBase target, Vector3 position)
         {
             var owner = ctx.Owner;
-            owner.SetSpeedMultiplier(1f);
-            if (_squad != null) { _squad.EndMove(owner); _squad.Reserve(owner, position); }
-            ctx.ClearData(KEY_BOUND_POINT);
-
-            if (!ctx.HasData(KEY_POS_ARRIVED))
-            {
-                ctx.SetData(KEY_POS_ARRIVED, Time.time);
-                var hold = PositionHoldTime;
-                ctx.SetData(KEY_POS_EXPIRES, Time.time + Random.Range(hold.x, hold.y));
-                ctx.SetData(KEY_FAILED_POPS, 0);
-                var cover = ctx.TryGetData<CoverObject>(BTContext.KEY_COVER_OBJECT);
-                if (cover != null) owner.SetCover(cover);
-            }
-
             var stance = ctx.TryGetData<FiringStance>(KEY_STANCE);
 
             // Flanked: an enemy can see the hiding spot. Abandon it now.
@@ -349,6 +410,13 @@ namespace VanguardProtocol.AI
             return BTNodeStatus.Running;
         }
 
+        /// <summary>Use a point found by a role-specific query as the firing position.</summary>
+        protected void SetCustomFiringPosition(BTContext ctx, Vector3 point, FiringStance stance)
+        {
+            bool same = ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 current) && (point - current).sqrMagnitude < 2.25f;
+            SetFiringPosition(ctx, new SpatialQueryResult { found = true, point = point, stance = stance }, keepArrival: same);
+        }
+
         private void SetFiringPosition(BTContext ctx, SpatialQueryResult result, bool keepArrival)
         {
             ctx.SetData(BTContext.KEY_COVER_POINT, result.point);
@@ -486,6 +554,10 @@ namespace VanguardProtocol.AI
             {
                 owner.StateMachine.TransitionTo(AIStateType.Engaging);
                 EndFlank(ctx, 8f);
+                // Fight from the new angle: best position close to here, or right here in the open
+                if (!QueryFiringPosition(ctx, target, owner.transform.position, 6f))
+                    SetFiringPosition(ctx, new SpatialQueryResult { found = true, point = owner.transform.position, stance = FiringStance.Open }, false);
+                Arrive(ctx, ctx.TryGetData<Vector3>(BTContext.KEY_COVER_POINT));
                 return BTNodeStatus.Success;
             }
             return BTNodeStatus.Running;
@@ -516,18 +588,25 @@ namespace VanguardProtocol.AI
                 Callouts.Say(owner, CalloutType.Pushing);
             }
 
-            bool stillWorthIt = Squads.Squad.IsVulnerable(target) || owner.Tags.HasTag(GameplayTags.Squad_Pusher);
-            if (!stillWorthIt || Time.time - ctx.TryGetData<float>(KEY_PUSH_STARTED) > 6f)
+            if (Time.time - ctx.TryGetData<float>(KEY_PUSH_STARTED) > 7f)
             {
                 ctx.ClearData(KEY_PUSH_STARTED);
                 owner.SetSpeedMultiplier(1f);
-                return BTNodeStatus.Success;
+                return BTNodeStatus.Failure;
             }
 
             if (_squad != null) _squad.RequestMove(owner, 3f, urgent: true);
             float desired = Mathf.Clamp(PreferredRange * 0.5f, 4f, 10f);
             float distance = owner.GetDistanceToTarget(target);
             Vector3 lkp = owner.Perception.GetLastKnownPosition(target);
+
+            if (distance <= desired * 1.15f && owner.Perception.IsAcquired(target))
+            {
+                ctx.ClearData(KEY_PUSH_STARTED);
+                owner.SetSpeedMultiplier(1f);
+                Shoot(ctx, 0.95f);
+                return BTNodeStatus.Success; // in their face: AttackInOpen takes it from here
+            }
 
             if (distance > desired)
             {
@@ -560,11 +639,18 @@ namespace VanguardProtocol.AI
             if (Shoot(ctx, 1f)) return BTNodeStatus.Running; // it showed itself: shoot it
 
             Vector3 aim = owner.Perception.GetLastKnownPosition(target) + Vector3.up * 1.1f;
-            if (!SpatialQuery.HasClearLine(owner.AimPoint, aim)) return BTNodeStatus.Failure;
+            if (!SpatialQuery.HasClearLine(owner.AimPoint, aim)) { ctx.ClearData(KEY_SUPPRESS_STARTED); return BTNodeStatus.Failure; }
 
+            if (!ctx.HasData(KEY_SUPPRESS_STARTED)) ctx.SetData(KEY_SUPPRESS_STARTED, Time.time);
             owner.FaceTowards(aim);
             _shooter.Suppress(aim);
             Callouts.Say(owner, CalloutType.Suppressing);
+
+            if (target.Tags.HasTag(GameplayTags.Status_Suppressed) || Time.time - ctx.TryGetData<float>(KEY_SUPPRESS_STARTED) > 2.5f)
+            {
+                ctx.ClearData(KEY_SUPPRESS_STARTED);
+                return BTNodeStatus.Success;
+            }
             return BTNodeStatus.Running;
         }
 
@@ -602,10 +688,14 @@ namespace VanguardProtocol.AI
 
             Vector3 left = SampleNavMesh(mid - side * offset);
             Vector3 right = SampleNavMesh(mid + side * offset);
-            float leftScore = (CoverObject.FindNearest(left, 3f, false) != null ? 1f : 0f) + Random.value * 0.6f
-                              + (SpatialQuery.HasClearLine(threat.AimPoint, left + Vector3.up) ? 0f : 0.8f);
-            float rightScore = (CoverObject.FindNearest(right, 3f, false) != null ? 1f : 0f) + Random.value * 0.6f
-                               + (SpatialQuery.HasClearLine(threat.AimPoint, right + Vector3.up) ? 0f : 0.8f);
+
+            // Prefer the side that crosses fewer known lines of fire (TacticalMap), then cover, then chance
+            var map = TacticalMap.Instance;
+            Team team = owner.GetTeam();
+            float leftDanger = map != null ? map.DangerAlong(team, start, left) + map.DangerAlong(team, left, destination) : 0f;
+            float rightDanger = map != null ? map.DangerAlong(team, start, right) + map.DangerAlong(team, right, destination) : 0f;
+            float leftScore = -leftDanger * 3f + (CoverObject.FindNearest(left, 3f, false) != null ? 0.6f : 0f) + Random.value * 0.5f;
+            float rightScore = -rightDanger * 3f + (CoverObject.FindNearest(right, 3f, false) != null ? 0.6f : 0f) + Random.value * 0.5f;
             owner.MoveToVia(leftScore >= rightScore ? left : right, destination);
         }
 

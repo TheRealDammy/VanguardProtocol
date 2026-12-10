@@ -1,17 +1,21 @@
 using UnityEngine;
-using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AI.BehaviourTrees;
 using VanguardProtocol.AI.Director;
+using VanguardProtocol.AI.Planning;
 using VanguardProtocol.AI.Spatial;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Systems;
+using F = VanguardProtocol.AbilitySystem.GameplayTags;
 
 namespace VanguardProtocol.AI
 {
     /// <summary>
-    /// Kira (Sniper, GDD 5.1.3): seeks high ground via SpatialQuery, holds still to build
-    /// Overwatch Mode, falls back if an enemy closes within 15m. Adaptive AI: if the player keeps
-    /// killing the sniper first, the enemy sniper relocates every 20s.
+    /// Kira (Sniper, GDD 5.1.3): takes high ground, holds still for Overwatch Mode, falls back when
+    /// an enemy closes inside 15m. As planner actions:
+    ///   TakeOverwatch  sets AtFiringPosition + TargetInRange (cheaper than a normal firing position)
+    ///   Spotter        reflex: marks any newly acquired target for the whole team
+    ///   KillShot       sets TargetEliminated from the overwatch position
+    /// Adaptive AI: if the player keeps killing the sniper first, it relocates every 20s.
     /// </summary>
     public class SniperAI : RoleAIController
     {
@@ -19,8 +23,7 @@ namespace VanguardProtocol.AI
         [SerializeField] private float _relocateInterval = 20f;
 
         protected override CharacterRole Role => CharacterRole.Sniper;
-        protected override float FlankBias => -30f;          // snipers don't flank
-        protected override float CoverBias => -5f;
+        protected override Vector2 PositionHoldTime => _relocates ? new Vector2(_relocateInterval, _relocateInterval) : new Vector2(14f, 22f);
 
         private bool _relocates;
 
@@ -28,62 +31,64 @@ namespace VanguardProtocol.AI
         {
             base.Start();
             _relocates = _ai.GetTeam() == Team.Red && CombatDirector.Instance != null && CombatDirector.Instance.Plan.sniperRelocates;
-            if (_relocates) Ctx.SetTimer(BTContext.TIMER_RELOCATE, _relocateInterval);
-        }
-
-        protected override float AttackBias
-        {
-            get
-            {
-                if (Ctx == null) return 0f;
-                float bias = _ai.Tags.HasTag(GameplayTags.State_Stationary) ? 20f : 0f; // keep the Overwatch bonus
-                if (EnemyTooClose(Ctx)) bias -= 25f;
-                return bias;
-            }
         }
 
         protected override void RegisterRoleActions()
         {
-            // Take overwatch: move to elevated, distant firing position
-            RegisterAction(Utility.UtilityActionType.Reposition, "Overwatch", ctx =>
-            {
-                if (ctx.GetTarget() == null) return 0f;
-                if (_relocates && !ctx.IsTimerActive(BTContext.TIMER_RELOCATE)) return 75f; // adaptive relocation
-                if (ctx.TryGetData(BTContext.KEY_OVERWATCH_POINT, out Vector3 p) && Vector3.Distance(p, ctx.Owner.transform.position) < 1.5f)
-                    return 0f; // already there
-                return ctx.Owner.Perception.IsVisible(ctx.GetTarget()) && ctx.Owner.HasLOS(ctx.GetTarget()) ? 25f : 55f;
-            }, new BTAction("Overwatch", OverwatchTick));
+            _goap.AddAction(GoapAction.Create("TakeOverwatch", new BTAction("TakeOverwatch", OverwatchTick))
+                .Requires(F.Fact_HasTarget)
+                .Sets(F.Fact_AtFiringPosition).Sets(F.Fact_TargetInRange)
+                .Cost(2f)
+                .When(ctx => !EnemyTooClose(ctx))
+                .Timeout(30f));
 
-            // Fall back when someone closes inside 15m
-            RegisterAction(Utility.UtilityActionType.TakeCover, "FallBack", ctx => EnemyTooClose(ctx) ? 85f : 0f,
-                new BTTask_Retreat(14f));
-
-            RegisterAbility("Spotter", GameplayTags.Ability_Kira_Spotter, ctx =>
-                ctx.GetTarget() != null && ctx.Owner.Perception.IsVisible(ctx.GetTarget()) && !ctx.GetTarget().Tags.HasTag(GameplayTags.Status_Marked) ? 15f : -100f);
-
-            RegisterAbility("KillShot", GameplayTags.Ability_Kira_KillShot, ctx =>
+            // Marking helps the whole team whatever the plan is: reflex, not a plan step
+            RegisterReflex(F.Ability_Kira_Spotter, ctx =>
             {
                 var t = ctx.GetTarget();
-                if (t == null || !ctx.Owner.Perception.IsVisible(t) || !ctx.Owner.HasLOS(t) || EnemyTooClose(ctx)) return -100f;
-                float score = 15f;
-                if (t.Tags.HasTag(GameplayTags.State_LowHealth)) score += 20f;
-                if (ctx.Owner.GetDistanceToTarget(t) > _fallBackRange) score += 10f;
-                return score;
+                return t != null && ctx.Owner.Perception.IsAcquired(t) && !t.Tags.HasTag(F.Status_Marked);
             });
+
+            AbilityAction("KillShot", F.Ability_Kira_KillShot)
+                .Requires(F.Fact_HasTarget).Requires(F.Fact_TargetVisible).Requires(F.Fact_AtFiringPosition)
+                .Sets(F.Fact_TargetEliminated)
+                .Cost(3f).CostModifier(ctx => ctx.GetTarget() != null && ctx.GetTarget().Tags.HasTag(F.State_LowHealth) ? -1.5f : 0f)
+                .When(ctx => !EnemyTooClose(ctx));
         }
 
+        protected override float RoleCostScale(GoapAction action, BTContext ctx)
+        {
+            switch (action.Tactic)
+            {
+                case "GoToFiringPosition": return 2f;   // prefers overwatch spots
+                case "Flank":
+                case "Push":
+                case "AttackInOpen": return 3f;
+                case "Retreat": return EnemyTooClose(ctx) ? 0.4f : 1f;
+                default: return 1f;
+            }
+        }
+
+        protected override float SurviveBonus(BTContext ctx) => EnemyTooClose(ctx) ? 55f : 0f;
+
+        /// <summary>Snipers pick firing positions from the high-ground query, never the generic one.</summary>
+        protected override bool QueryFiringPosition(BTContext ctx, CharacterBase target, Vector3 around, float radius)
+        {
+            var result = SpatialQuery.FindHighGround(ctx.Owner, target, 40f, _fallBackRange);
+            if (!result.found) return base.QueryFiringPosition(ctx, target, around, radius);
+            SetCustomFiringPosition(ctx, result.point, FiringStance.Open);
+            ctx.SetData(BTContext.KEY_OVERWATCH_POINT, result.point);
+            return true;
+        }
+
+        /// <summary>Move to the best high-ground point, then hand over to EngageFromPosition (Open stance).</summary>
         private BTNodeStatus OverwatchTick(BTContext ctx)
         {
             var owner = ctx.Owner;
-            bool relocating = _relocates && !ctx.IsTimerActive(BTContext.TIMER_RELOCATE);
-
-            if (!ctx.TryGetData(BTContext.KEY_OVERWATCH_POINT, out Vector3 point) || relocating)
+            if (!ctx.TryGetData(BTContext.KEY_COVER_POINT, out Vector3 point))
             {
-                var result = SpatialQuery.FindHighGround(owner, ctx.GetTarget(), 40f, _fallBackRange);
-                if (!result.found) return BTNodeStatus.Failure;
-                point = result.point;
-                ctx.SetData(BTContext.KEY_OVERWATCH_POINT, point);
-                if (_relocates) ctx.SetTimer(BTContext.TIMER_RELOCATE, _relocateInterval);
+                if (!QueryFiringPosition(ctx, ctx.GetTarget(), owner.transform.position, 40f)) return BTNodeStatus.Failure;
+                point = ctx.TryGetData<Vector3>(BTContext.KEY_COVER_POINT);
             }
 
             owner.MoveTo(point);
