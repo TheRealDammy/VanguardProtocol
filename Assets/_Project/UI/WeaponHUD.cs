@@ -47,6 +47,7 @@ namespace VanguardProtocol.UI
         private void HandleAmmo(int ammo, int magazine)
         {
             if (_ammo == null) return;
+            if (_name != null) _name.text = _weapon.Profile.weaponName.ToUpperInvariant(); // the role kit may swap the profile after Start
             _ammo.text = ammo.ToString();
             if (_mag != null) _mag.text = $"/ {magazine}";
             float fraction = magazine > 0 ? (float)ammo / magazine : 1f;

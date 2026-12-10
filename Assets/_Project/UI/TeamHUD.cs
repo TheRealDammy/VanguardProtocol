@@ -68,6 +68,7 @@ namespace VanguardProtocol.UI
             private readonly Label _status;
             private readonly BarView _health;
             private readonly float _heavyThreshold;
+            private bool _coloured;
 
             public Entry(CharacterBase character, float heavyThreshold)
             {
@@ -76,11 +77,10 @@ namespace VanguardProtocol.UI
 
                 Root = Hud.Element("vp-squad-entry");
 
-                Color roleColour = RoleCatalog.TryGetRole(character.RoleTag, out var role) ? RoleCatalog.Get(role).color : Color.white;
                 string initial = character.DisplayName.Length > 0 ? character.DisplayName.Substring(0, 1) : "?";
                 _badge = Hud.Label(initial, "vp-squad-entry__badge");
-                _badge.style.borderLeftColor = roleColour;
                 Root.Add(_badge);
+                ApplyRoleColour();
 
                 var body = Hud.Element("vp-squad-entry__body");
                 var header = Hud.Element("vp-squad-entry__header");
@@ -126,9 +126,18 @@ namespace VanguardProtocol.UI
                 _status.text = "DOWN";
             }
 
+            // Spawned AI get their role tag when their kit starts, which can be after this entry is built
+            private void ApplyRoleColour()
+            {
+                if (_coloured || !RoleCatalog.TryGetRole(_character.RoleTag, out var role)) return;
+                _badge.style.borderLeftColor = RoleCatalog.Get(role).color;
+                _coloured = true;
+            }
+
             public void RefreshStatus()
             {
                 if (_character == null || !_character.IsAlive) return;
+                ApplyRoleColour();
                 var tags = _character.Tags;
                 string status = "";
                 if (tags.HasTag(GameplayTags.State_Reloading)) status = "RELOADING";

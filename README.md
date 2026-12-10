@@ -17,6 +17,7 @@ The project re-implements the *ideas* behind Unreal's Gameplay Ability System, B
 1. Open the project in **Unity 6000.1** (URP).
 2. Menu **Vanguard Protocol → Build Test Arena**. This generates `Assets/Scenes/TestArena.unity` (greybox of the GDD map, every match system, the player rig and HUD) and adds it to Build Settings.
 3. Press Play. Pick an operator and a difficulty, then **Deploy**.
+   Using another scene (e.g. `SampleScene`)? Run **Vanguard Protocol → Upgrade Scene HUD** once to give it the UXML HUD.
 4. After the match, **Vanguard Protocol → Telemetry Viewer** shows what every AI decided and why.
 
 | Input | Action |
@@ -24,6 +25,7 @@ The project re-implements the *ideas* behind Unreal's Gameplay Ability System, B
 | WASD / Mouse | Move / look |
 | LMB / RMB | Fire / aim down sights |
 | Q / E | Ability 1 / Ability 2 |
+| R | Reload |
 | Space | Roll |
 | Shift | Sprint |
 | MMB | Ping (enemy under crosshair → focus it · elsewhere → move there · double-tap → "help me") |
@@ -65,15 +67,23 @@ Perception ─┐
 ThreatScorer┘                                                    └─ AIStateMachine (mode, tag-synced)
 ```
 - **Behaviour Tree**: code-built, reactive priority root shared by every role: stagger → deployment → self-preservation (latched retreat) → pings → support → utility-dispatched combat → search → advance.
-- **Utility AI**: each `RoleAIController` registers scored actions (Attack, Take Cover, Flank, Reposition, Heal Ally + its two abilities). A commitment bonus stops flip-flopping. The winning action ID dispatches to its BT subtree.
+- **Utility AI**: each `RoleAIController` registers scored actions (Fight, Take Cover, Flank, Push, Suppress, Heal Ally + its two abilities). A commitment bonus stops flip-flopping. The winning action ID dispatches to its BT subtree.
+- **Cover combat**: the AI never fights from wherever it happens to stand. `SpatialQuery.FindFiringPosition` scores points for *can shoot from it* and *can hide at it*, then the AI fights with the rhythm the spot allows: **pop-up** behind waist-high cover (crouch, stand and burst, crouch, reload while down), **peek** from tall cover (side-step out, burst, back), or short irregular strafes in the open. Positions expire, are abandoned the moment a known enemy can see the hiding spot ("They're flanking!"), and long moves are split into cover-to-cover bounds along bent routes.
+- **Shooting model** (`AIShooter`): behaviour states an intent, the shooter fires bursts at the weapon's own rate. Aim settles over time on a target that stays visible, moving and being suppressed hurt accuracy, and a distance-scaled reaction time means the AI must actually *see* you for a moment before it can fire.
+- **Suppression and reloads**: bullets passing near a character build suppression (`Status.Suppressed`: worse aim, wants cover). Magazines make reloads a tactical window for both sides.
 - **Six role controllers** (`AssaultAI`, `SupportAI`, `SniperAI`, `BreacherAI`, `MedicAI`, `SaboteurAI`) only add biases and ability scoring on top of `RoleAIController`: e.g. Rook ignores the low-HP retreat (Rage Mode), Kira holds high ground and falls back inside 15m, Domino suppresses whoever has the highest AttackDamage, Echo polls team HP every 0.5s and breaks off to heal, Sable Ghost Steps before engaging and re-stealths after kills.
 - **Perception**: sight cone + peripheral band, stealth detection range, hearing (weapon noise), damage awareness, memory, and team-shared sightings via Gameplay Events.
 - **Threat scoring** (GDD 8.1): damage dealt × 2, distance, player priority, low-HP bonus, over-targeting penalty, Marked bonus, target stickiness.
 - **Spatial queries** (EQS equivalent): scored NavMesh sampling for cover, flank points, high ground, heal positions and advance points. Every query is published for telemetry.
 
 ### Team play
+- **Squad coordinator**: each second it assigns `Squad.Anchor` (pins the target), `Squad.Flanker` (takes the off-angle, one per target) and `Squad.Pusher` (closes on a target that is reloading, pinned, blinded or low) as Gameplay Tags that bias utility scoring.
+- **Bounding overwatch**: in a firefight only one squad member may relocate at a time (move tokens); the others keep firing, and the mover asks for covering fire through `Event.CoverMe`, which turns into suppressive fire on the target's position.
+- **Crossfire and spacing**: firing positions are reserved per squad and scored for angle separation from team-mates on the same target.
+- **Player pressure**: if the enemy squad knows where the player is but nobody is shooting at them, the best-placed member is ordered onto the player.
+- **Callouts**: "Contact!", "Moving!", "Reloading!", "Flanking!", "Cover me!", shown above the speaker, so the coordination is readable.
 - **Focus fire** (Red team): AI announce targets; teammates comply with a probability, forced by the Tactician.
-- **Flank coordination**: if two enemies share a lane, one re-routes.
+- **Formation**: out of contact, Blue teammates escort the player in a wedge and Red advances behind a point man.
 - **Pings**: the player's only command channel. Teammates react through the same Gameplay Event handler the AI use with each other.
 
 ### Combat Director (GDD 8.6)
@@ -81,6 +91,9 @@ Moves four parameters only (aggression, coordination radius, ability frequency, 
 
 ### Adaptive AI (GDD 8.5)
 `MatchPatternRecorder` writes a record per match (first kill's role, favourite zone, ability usage, survival time, result) into a session-persistent tracker. Next match the enemy adapts: the sniper relocates every 20s if you keep killing it first, one enemy pre-positions in your favourite zone, disruption is deprioritised if you rarely use abilities, initial aggression drops if you die fast, coordination widens on a win streak. The results screen tells you which rules triggered.
+
+### HUD (UI Toolkit, UXML + USS)
+The whole in-game UI is one layout (`UI/Layouts/HUD.uxml`) styled by one theme (`UI/Theme/Vanguard.uss`, all colours and sizes as USS variables). Controllers only bind to named elements and toggle classes; repeated items are built in code with theme classes, never inline styling. It shows the operator panel, squad status (reloading / pinned / flanking...), weapon and ammo, Q/E cooldowns, match clock with team pips and the Director's mood, kill feed, dynamic crosshair, hit markers, damage numbers, damage direction, low-health and suppression vignettes, teammate nameplates, AI callout bubbles, a red "!" over any enemy that has just acquired you, ping markers, and the setup / deployment / results screens.
 
 ### Telemetry
 `TelemetryRecorder` is a pure listener: target switches, spatial queries, utility decisions, AI state changes, abilities, kills, focus fire, pings, Director changes, a positional heatmap and zone time, written as JSON to `persistentDataPath/Telemetry`. The **Telemetry Viewer** editor window shows the summary, a filterable timeline, the Director aggression curve, per-team heatmaps and each AI's decision distribution.
@@ -99,13 +112,15 @@ Assets/_Project/
 │   ├── Perception/       PerceptionComponent
 │   ├── SpatialQuery/     SpatialQuery (EQS equivalent)
 │   ├── Director/         CombatDirector, SessionPatternTracker, MatchPatternRecorder
+│   ├── Squad/            SquadCoordinator (roles, move tokens, reservations), Callouts
+│   ├── Combat/           AIShooter (bursts, aim settle, suppressive fire, reloads)
 │   └── StateMachine/     AIStateMachine
 ├── Characters/      CharacterBase (damage pipeline), PlayerCharacter, AICharacterBase, RoleCatalog
 ├── Combat/          WeaponProfile/Component, CoverObject, CombatRules, ThreatScorer, visuals
 ├── Systems/         TeamManager, MatchStateManager, MatchBootstrapper, Match/ (composition, factory),
 │                    PingSystem/, Telemetry/, ZoneVolume, ArenaNavMeshBaker
-├── UI/              UI Toolkit HUD, kill feed, match setup / results
-└── Editor/          ArenaBuilder, TelemetryViewerWindow
+├── UI/              Layouts/HUD.uxml, Theme/Vanguard.uss, one controller per HUD region
+└── Editor/          ArenaBuilder (+ Upgrade Scene HUD), TelemetryViewerWindow
 ```
 
 Design rules the code follows:

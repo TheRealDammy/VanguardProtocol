@@ -52,8 +52,7 @@ namespace VanguardProtocol.UI
             _maxArmour = Mathf.Max(1f, _player.Attributes.armor.CurrentValue);
 
             if (_name != null) _name.text = _player.DisplayName.ToUpperInvariant();
-            if (_role != null)
-                _role.text = RoleCatalog.TryGetRole(_player.RoleTag, out var role) ? RoleCatalog.Get(role).role.ToString().ToUpperInvariant() : "";
+            if (_role != null) _role.text = "";
 
             _health.SetInstant(_player.GetHealthPercentage());
             RefreshHealth();
@@ -87,6 +86,10 @@ namespace VanguardProtocol.UI
         private void Update()
         {
             if (_player == null) return;
+
+            // The role kit tags the player in its own Start; fill the label once it has
+            if (_role != null && string.IsNullOrEmpty(_role.text) && RoleCatalog.TryGetRole(_player.RoleTag, out var role))
+                _role.text = RoleCatalog.Get(role).role.ToString().ToUpperInvariant();
 
             if (_lowHealthVignette != null)
             {
