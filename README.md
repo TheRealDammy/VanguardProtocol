@@ -28,6 +28,7 @@ The project re-implements the *ideas* behind Unreal's Gameplay Ability System, B
 | R | Reload |
 | Space | Roll |
 | Shift | Sprint |
+| F1 | AI debug overlay (goal / action / plan) |
 | MMB | Ping (enemy under crosshair → focus it · elsewhere → move there · double-tap → "help me") |
 
 ---
@@ -60,21 +61,24 @@ All six characters are fully playable and fully AI-controlled. Roles are data (`
 ### Gameplay Tags
 Hash-based `GameplayTag` struct, hierarchical matching, and a `GameplayTagContainer` with add/remove delegates. Every state (`State.InCover`, `Status.Blinded`, `Role.Sniper`) is a tag, and every tag change is an event.
 
-### AI: three layers
+### AI: layered decision making
 ```
-Perception ─┐
-            ├─► UtilityEvaluator (what to do, every 0.25s) ─► BehaviourTree (how to do it, every tick)
-ThreatScorer┘                                                    └─ AIStateMachine (mode, tag-synced)
+BT reflexes      stagger, deployment, emergency retreat, ping orders           (BTBuilder_Common)
+Utility goals    Survive · Eliminate · PinTarget · SupportAlly · Rearm          (priority from the situation)
+GOAP planner     A* over Fact.* Gameplay Tags -> cheapest chain of actions       (GoapAgent / GoapPlanner)
+BT execution     each action is a BT node: move to position, pop-up fight, flank (RoleAIController.Combat)
 ```
-- **Behaviour Tree**: code-built, reactive priority root shared by every role: stagger → deployment → self-preservation (latched retreat) → pings → support → utility-dispatched combat → search → advance.
-- **Utility AI**: each `RoleAIController` registers scored actions (Fight, Take Cover, Flank, Push, Suppress, Heal Ally + its two abilities). A commitment bonus stops flip-flopping. The winning action ID dispatches to its BT subtree.
-- **Cover combat**: the AI never fights from wherever it happens to stand. `SpatialQuery.FindFiringPosition` scores points for *can shoot from it* and *can hide at it*, then the AI fights with the rhythm the spot allows: **pop-up** behind waist-high cover (crouch, stand and burst, crouch, reload while down), **peek** from tall cover (side-step out, burst, back), or short irregular strafes in the open. Positions expire, are abandoned the moment a known enemy can see the hiding spot ("They're flanking!"), and long moves are split into cover-to-cover bounds along bent routes.
-- **Shooting model** (`AIShooter`): behaviour states an intent, the shooter fires bursts at the weapon's own rate. Aim settles over time on a target that stays visible, moving and being suppressed hurt accuracy, and a distance-scaled reaction time means the AI must actually *see* you for a moment before it can fire.
-- **Suppression and reloads**: bullets passing near a character build suppression (`Status.Suppressed`: worse aim, wants cover). Magazines make reloads a tactical window for both sides.
-- **Six role controllers** (`AssaultAI`, `SupportAI`, `SniperAI`, `BreacherAI`, `MedicAI`, `SaboteurAI`) only add biases and ability scoring on top of `RoleAIController`: e.g. Rook ignores the low-HP retreat (Rage Mode), Kira holds high ground and falls back inside 15m, Domino suppresses whoever has the highest AttackDamage, Echo polls team HP every 0.5s and breaks off to heal, Sable Ghost Steps before engaging and re-stealths after kills.
-- **Perception**: sight cone + peripheral band, stealth detection range, hearing (weapon noise), damage awareness, memory, and team-shared sightings via Gameplay Events.
-- **Threat scoring** (GDD 8.1): damage dealt × 2, distance, player priority, low-HP bonus, over-targeting penalty, Marked bonus, target stickiness.
-- **Spatial queries** (EQS equivalent): scored NavMesh sampling for cover, flank points, high ground, heal positions and advance points. Every query is published for telemetry.
+- **GOAP** (F.E.A.R. style): world state is a set of `Fact.*` Gameplay Tags packed into a `ulong`; actions declare preconditions and effects with a fluent builder, and costs can depend on the *planned* state. That is what lets ability combos emerge instead of being scripted: `Flashbang > Push > AttackInOpen` (Rook), `BreachingCharge > GoToFiringPosition > EngageFromPosition` (Domino vs a dug-in target), `GhostStep > Ambush > AttackInOpen` (Sable), `Reload > EngageFromPosition`, `SuppressiveCover` as the answer to *Survive*.
+- **Fast reactions**: the world state is re-sensed every BT tick and any relevant fact flipping (target lost / blinded / reloading, we became exposed, magazine low) triggers an immediate replan. If the new plan starts with the action already running, it just keeps running.
+- **Not predictable**: every AI has a personality (fixed per-action cost bias), recently used actions cost more, failed actions are penalised for a few seconds, and the squad **remembers tactics the player punished this match**: die while flanking and flanking gets more expensive for the whole squad for a minute.
+- **TacticalMap** (influence map): per team, a NavMesh grid of how exposed each cell is to known enemies (time-sliced line-of-fire checks), plus enemy tracks with velocity for **prediction**. It drives the *Safe* fact, route bending (avoid crossing lines of fire) and *Investigate* (go where the target will be, not where it was). Red cells in the Scene view show it live.
+- **Reflexes**: buffs and marks that help any plan (Spotter, Combat Stim, Suppression Fire) fire alongside the plan instead of being plan steps.
+- **Cover combat**: `SpatialQuery.FindFiringPosition` scores points for *can shoot from it* and *can hide at it*, then the AI fights with the rhythm the spot allows: **pop-up** behind waist-high cover, **peek** from tall cover, or irregular strafes in the open. Positions expire, are abandoned when a known enemy can see the hiding spot, and long moves are split into cover-to-cover bounds along bent routes.
+- **Shooting model** (`AIShooter`): bursts at the weapon's own rate, aim that settles over time, moving / suppression penalties, and a distance-scaled reaction time before the AI can fire.
+- **Suppression and reloads**: near misses build `Status.Suppressed`; magazines make reloads a tactical window for both sides.
+- **Six role controllers** only add their abilities as planner actions or reflexes and tune costs.
+- **Perception**, **Threat scoring** (GDD 8.1) and **Spatial queries** (EQS equivalent) feed all of the above. Every query, plan and action start is published for telemetry.
+- **F1 in play** shows every AI's goal, running action, full plan, squad role and danger above its head.
 
 ### Team play
 - **Squad coordinator**: each second it assigns `Squad.Anchor` (pins the target), `Squad.Flanker` (takes the off-angle, one per target) and `Squad.Pusher` (closes on a target that is reloading, pinned, blinded or low) as Gameplay Tags that bias utility scoring.
@@ -93,7 +97,7 @@ Moves four parameters only (aggression, coordination radius, ability frequency, 
 `MatchPatternRecorder` writes a record per match (first kill's role, favourite zone, ability usage, survival time, result) into a session-persistent tracker. Next match the enemy adapts: the sniper relocates every 20s if you keep killing it first, one enemy pre-positions in your favourite zone, disruption is deprioritised if you rarely use abilities, initial aggression drops if you die fast, coordination widens on a win streak. The results screen tells you which rules triggered.
 
 ### HUD (UI Toolkit, UXML + USS)
-The whole in-game UI is one layout (`UI/Layouts/HUD.uxml`) styled by one theme (`UI/Theme/Vanguard.uss`, all colours and sizes as USS variables). Controllers only bind to named elements and toggle classes; repeated items are built in code with theme classes, never inline styling. It shows the operator panel, squad status (reloading / pinned / flanking...), weapon and ammo, Q/E cooldowns, match clock with team pips and the Director's mood, kill feed, dynamic crosshair, hit markers, damage numbers, damage direction, low-health and suppression vignettes, teammate nameplates, AI callout bubbles, a red "!" over any enemy that has just acquired you, ping markers, and the setup / deployment / results screens.
+The whole in-game UI is one layout (`UI/Layouts/HUD.uxml`) styled by one theme (`UI/Theme/Vanguard.uss`, all colours and sizes as USS variables). Controllers only bind to named elements and toggle classes; repeated items are built in code with theme classes, never inline styling. It shows the operator panel with status-effect chips, **squad cards** (each teammate's health and armour, ammo or reload, Q/E readiness, what it is doing right now from its GOAP action, distance and direction), a compass with teammates / spotted enemies / pings, spotted-enemy markers and off-screen edge arrows, weapon and ammo, Q/E cooldowns, match clock with team pips and the Director's mood, kill feed, dynamic crosshair, hit markers, damage numbers, damage direction, low-health and suppression vignettes, teammate nameplates, AI callout bubbles, a red "!" over any enemy that has just acquired you, ping markers, and the setup / deployment / results screens.
 
 ### Telemetry
 `TelemetryRecorder` is a pure listener: target switches, spatial queries, utility decisions, AI state changes, abilities, kills, focus fire, pings, Director changes, a positional heatmap and zone time, written as JSON to `persistentDataPath/Telemetry`. The **Telemetry Viewer** editor window shows the summary, a filterable timeline, the Director aggression curve, per-team heatmaps and each AI's decision distribution.
@@ -108,11 +112,13 @@ Assets/_Project/
 ├── AI/
 │   ├── BehaviourTrees/   nodes, BTContext (blackboard), common root, tasks
 │   ├── Controllers/      RoleAIController + six role controllers
-│   ├── UtilityScorer/    UtilityEvaluator, ScoredAction, scoring functions
+│   ├── UtilityScorer/    ThreatScorer
 │   ├── Perception/       PerceptionComponent
 │   ├── SpatialQuery/     SpatialQuery (EQS equivalent)
 │   ├── Director/         CombatDirector, SessionPatternTracker, MatchPatternRecorder
-│   ├── Squad/            SquadCoordinator (roles, move tokens, reservations), Callouts
+│   ├── Planning/         GoapCore (facts, actions, goals, A* planner), GoapAgent
+│   ├── Tactics/          TacticalMap (danger influence map, enemy prediction)
+│   ├── Squad/            SquadCoordinator (roles, move tokens, reservations, tactic memory), Callouts
 │   ├── Combat/           AIShooter (bursts, aim settle, suppressive fire, reloads)
 │   └── StateMachine/     AIStateMachine
 ├── Characters/      CharacterBase (damage pipeline), PlayerCharacter, AICharacterBase, RoleCatalog
@@ -120,7 +126,7 @@ Assets/_Project/
 ├── Systems/         TeamManager, MatchStateManager, MatchBootstrapper, Match/ (composition, factory),
 │                    PingSystem/, Telemetry/, ZoneVolume, ArenaNavMeshBaker
 ├── UI/              Layouts/HUD.uxml, Theme/Vanguard.uss, one controller per HUD region
-└── Editor/          ArenaBuilder (+ Upgrade Scene HUD), TelemetryViewerWindow
+└── Editor/          ArenaBuilder (+ Upgrade Scene HUD), TelemetryViewerWindow, GoapPlannerSelfTest
 ```
 
 Design rules the code follows:
