@@ -9,6 +9,7 @@ using UnityEngine.UIElements;
 using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.AbilitySystem.Abilities;
 using VanguardProtocol.AI.Director;
+using VanguardProtocol.AI.Squads;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
 using VanguardProtocol.Systems;
@@ -175,6 +176,7 @@ namespace VanguardProtocol.EditorTools
             root.AddComponent<CombatDirector>();
             root.AddComponent<MatchPatternRecorder>();
             root.AddComponent<TelemetryRecorder>();
+            root.AddComponent<SquadCoordinator>();
             root.AddComponent<MatchBootstrapper>();
         }
 
@@ -258,30 +260,79 @@ namespace VanguardProtocol.EditorTools
 
         // ------------------------------------------------------------------ HUD
 
+        private const string HudLayoutPath = "Assets/_Project/UI/Layouts/HUD.uxml";
+
         private static void BuildHud(PlayerCharacter player)
         {
             var go = new GameObject("HUD");
-            var document = go.AddComponent<UIDocument>();
-            var panel = FindAsset<PanelSettings>("PanelSettings");
-            if (panel != null) document.panelSettings = panel;
-            else Debug.LogWarning("[ArenaBuilder] No PanelSettings asset found; assign one to the HUD UIDocument.");
+            go.AddComponent<UIDocument>();
+            ConfigureHud(go, player);
+        }
 
-            go.AddComponent<PlayerHUD>();
-            go.AddComponent<TeamHUD>();
-            go.AddComponent<AbilityCooldownUI>();
-            go.AddComponent<KillFeedUI>();
-            go.AddComponent<MatchFlowUI>();
+        /// <summary>
+        /// Vanguard Protocol > Upgrade Scene HUD: points the scene's UIDocument at HUD.uxml and adds
+        /// any missing HUD controller. Use it on scenes built before the UXML HUD (e.g. SampleScene).
+        /// </summary>
+        [MenuItem("Vanguard Protocol/Upgrade Scene HUD")]
+        public static void UpgradeSceneHud()
+        {
+            var document = Object.FindAnyObjectByType<UIDocument>();
+            var go = document != null ? document.gameObject : new GameObject("HUD");
+            if (document == null) go.AddComponent<UIDocument>();
 
+            var player = Object.FindAnyObjectByType<PlayerCharacter>();
+            ConfigureHud(go, player);
+
+            // Squad tactics live on the match root if there is one
+            var match = Object.FindAnyObjectByType<TeamManager>();
+            if (match != null && match.GetComponent<SquadCoordinator>() == null) match.gameObject.AddComponent<SquadCoordinator>();
+
+            EditorSceneManager.MarkSceneDirty(go.scene);
+            Debug.Log("[ArenaBuilder] HUD upgraded: HUD.uxml assigned and controllers added. Save the scene.", go);
+        }
+
+        private static void ConfigureHud(GameObject go, PlayerCharacter player)
+        {
+            var document = go.GetComponent<UIDocument>();
+            if (document.panelSettings == null)
+            {
+                var panel = FindAsset<PanelSettings>("PanelSettings");
+                if (panel != null) document.panelSettings = panel;
+                else Debug.LogWarning("[ArenaBuilder] No PanelSettings asset found; assign one to the HUD UIDocument.");
+            }
+
+            var layout = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(HudLayoutPath);
+            if (layout != null) document.visualTreeAsset = layout;
+            else Debug.LogWarning($"[ArenaBuilder] {HudLayoutPath} not found.");
+
+            // One controller per HUD region; each binds to its elements in the layout by name
+            AddIfMissing<PlayerHUD>(go);
+            AddIfMissing<TeamHUD>(go);
+            AddIfMissing<AbilityCooldownUI>(go);
+            AddIfMissing<WeaponHUD>(go);
+            AddIfMissing<MatchStatusHUD>(go);
+            AddIfMissing<KillFeedUI>(go);
+            AddIfMissing<CombatFeedbackUI>(go);
+            AddIfMissing<WorldMarkersUI>(go);
+            AddIfMissing<MatchFlowUI>(go);
+            var crosshair = AddIfMissing<CrosshairUI>(go);
+            var targetHud = AddIfMissing<EnemyTargetHUD>(go);
+
+            if (player == null) return;
             var aim = player.GetComponent<AimTargetDetector>();
-            var crosshair = go.AddComponent<CrosshairUI>();
             SetReference(crosshair, "_aimDetector", aim);
             SetReference(crosshair, "_shooter", player.GetComponent<PlayerShooter>());
-            var targetHud = go.AddComponent<EnemyTargetHUD>();
             SetReference(targetHud, "_aimDetector", aim);
-
             SetReference(go.GetComponent<PlayerHUD>(), "_player", player);
             SetReference(go.GetComponent<TeamHUD>(), "_localPlayer", player);
             SetReference(go.GetComponent<AbilityCooldownUI>(), "_asc", player.GetComponent<AbilitySystemComponent>());
+            SetReference(go.GetComponent<WeaponHUD>(), "_weapon", player.GetComponent<WeaponComponent>());
+        }
+
+        private static T AddIfMissing<T>(GameObject go) where T : Component
+        {
+            var existing = go.GetComponent<T>();
+            return existing != null ? existing : go.AddComponent<T>();
         }
 
         // ------------------------------------------------------------------ Helpers

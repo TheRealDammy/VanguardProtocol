@@ -4,105 +4,105 @@ using VanguardProtocol.Characters;
 
 namespace VanguardProtocol.UI
 {
+    /// <summary>
+    /// Operator panel (bottom left): name, role, armour and health, plus the two screen
+    /// vignettes driven by the player's state: low health (pulsing red) and suppression (darkening
+    /// edges that grow with incoming fire).
+    /// </summary>
     [RequireComponent(typeof(UIDocument))]
     public class PlayerHUD : MonoBehaviour
     {
         [SerializeField] private CharacterBase _player;
 
         [Header("Low HP Vignette")]
-        [SerializeField] private float _lowHPThreshold = 0.25f;
+        [SerializeField] private float _lowHPThreshold = 0.3f;
         [SerializeField] private float _pulseSpeed = 3f;
 
-        private HealthBarElement _healthBar;
-        private Label _healthLabel;
-        private VisualElement _vignette;
-
-        private void Awake()
-        {
-            var root = GetComponent<UIDocument>().rootVisualElement;
-
-            // Vignette — index 0 so it renders behind everything else
-            _vignette = new VisualElement();
-            _vignette.style.position = Position.Absolute;
-            _vignette.style.left = 0; _vignette.style.top = 0;
-            _vignette.style.right = 0; _vignette.style.bottom = 0;
-            _vignette.pickingMode = PickingMode.Ignore;
-            _vignette.style.backgroundColor = new Color(0f, 0f, 0f, 0f);
-            root.Insert(0, _vignette);
-
-            // Player health bar — bottom left
-            var container = new VisualElement();
-            container.style.position = Position.Absolute;
-            container.style.left = 30f;
-            container.style.bottom = 30f;
-            container.style.width = 220f;
-            container.pickingMode = PickingMode.Ignore;
-
-            var nameLabel = new Label("YOU");
-            nameLabel.style.color = Color.white;
-            nameLabel.style.fontSize = 12f;
-            nameLabel.style.marginBottom = 2f;
-            container.Add(nameLabel);
-
-            _healthBar = new HealthBarElement();
-            _healthBar.style.height = 18f;
-            _healthBar.style.width = Length.Percent(100);
-            container.Add(_healthBar);
-
-            _healthLabel = new Label("");
-            _healthLabel.style.position = Position.Absolute;
-            _healthLabel.style.left = 0; _healthLabel.style.right = 0;
-            _healthLabel.style.top = 0; _healthLabel.style.bottom = 0;
-            _healthLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _healthLabel.style.fontSize = 12f;
-            _healthLabel.style.color = Color.white;
-            _healthBar.Add(_healthLabel);
-
-            root.Add(container);
-        }
+        private BarView _health;
+        private BarView _armour;
+        private VisualElement _armourRoot;
+        private Label _name;
+        private Label _role;
+        private VisualElement _lowHealthVignette;
+        private VisualElement _suppressionVignette;
+        private float _maxArmour;
 
         private void Start()
         {
+            var hud = Hud.Root(GetComponent<UIDocument>(), this);
+            if (hud == null) return;
+
+            _health = new BarView(hud.Q<VisualElement>("player-health")) { LowThreshold = _lowHPThreshold };
+            _armourRoot = hud.Q<VisualElement>("player-armour");
+            _armour = new BarView(_armourRoot);
+            _name = hud.Q<Label>("player-name");
+            _role = hud.Q<Label>("player-role");
+
+            _lowHealthVignette = hud.Q<VisualElement>("low-health-vignette");
+            _suppressionVignette = hud.Q<VisualElement>("suppression-vignette");
+            var texture = new StyleBackground(Hud.VignetteTexture);
+            if (_lowHealthVignette != null) _lowHealthVignette.style.backgroundImage = texture;
+            if (_suppressionVignette != null) _suppressionVignette.style.backgroundImage = texture;
+
             if (_player == null) _player = FindAnyObjectByType<PlayerCharacter>();
             if (_player == null) return;
-            _player.OnHealthChanged += (_, _) => Refresh();
-            Refresh();
+
+            _player.OnHealthChanged += HandleHealthChanged;
+            _player.Attributes.armor.OnValueChanged += HandleArmourChanged;
+            _maxArmour = Mathf.Max(1f, _player.Attributes.armor.CurrentValue);
+
+            if (_name != null) _name.text = _player.DisplayName.ToUpperInvariant();
+            if (_role != null)
+                _role.text = RoleCatalog.TryGetRole(_player.RoleTag, out var role) ? RoleCatalog.Get(role).role.ToString().ToUpperInvariant() : "";
+
+            _health.SetInstant(_player.GetHealthPercentage());
+            RefreshHealth();
+            RefreshArmour();
+        }
+
+        private void OnDestroy()
+        {
+            if (_player == null) return;
+            _player.OnHealthChanged -= HandleHealthChanged;
+            _player.Attributes.armor.OnValueChanged -= HandleArmourChanged;
+        }
+
+        private void HandleHealthChanged(float _, float __) => RefreshHealth();
+        private void HandleArmourChanged(float _, float __) => RefreshArmour();
+
+        private void RefreshHealth()
+        {
+            var a = _player.Attributes;
+            _health?.Set(_player.GetHealthPercentage(), $"{Mathf.CeilToInt(a.health.CurrentValue)} / {Mathf.CeilToInt(a.maxHealth.CurrentValue)}");
+        }
+
+        private void RefreshArmour()
+        {
+            float armour = _player.Attributes.armor.CurrentValue;
+            _maxArmour = Mathf.Max(_maxArmour, armour);
+            _armour?.Set(armour / _maxArmour);
+            Hud.Show(_armourRoot, armour > 0.5f); // only operators with armour show the strip
         }
 
         private void Update()
         {
             if (_player == null) return;
 
-            float frac = GetFraction();
-
-            if (frac < _lowHPThreshold && _player.IsAlive)
+            if (_lowHealthVignette != null)
             {
-                float pulse = (Mathf.Sin(Time.time * _pulseSpeed) + 1f) * 0.5f;
-                float severity = Mathf.InverseLerp(_lowHPThreshold, 0f, frac);
-                float alpha = Mathf.Lerp(0.15f, 0.5f, severity) * (0.6f + 0.4f * pulse);
-                _vignette.style.backgroundColor = new Color(0.5f, 0f, 0f, alpha);
+                float frac = _player.GetHealthPercentage();
+                float alpha = 0f;
+                if (frac < _lowHPThreshold && _player.IsAlive)
+                {
+                    float pulse = (Mathf.Sin(Time.time * _pulseSpeed) + 1f) * 0.5f;
+                    float severity = Mathf.InverseLerp(_lowHPThreshold, 0f, frac);
+                    alpha = Mathf.Lerp(0.35f, 0.85f, severity) * (0.7f + 0.3f * pulse);
+                }
+                _lowHealthVignette.style.opacity = alpha;
             }
-            else
-            {
-                _vignette.style.backgroundColor = new Color(0f, 0f, 0f, 0f);
-            }
-        }
 
-        private float GetFraction()
-        {
-            var health = _player.Attributes.health;
-            var maxHealth = _player.Attributes.maxHealth;
-            return maxHealth.CurrentValue > 0 ? health.CurrentValue / maxHealth.CurrentValue : 0f;
-        }
-
-        private void Refresh()
-        {
-            float frac = GetFraction();
-            _healthBar.SetFraction(frac);
-
-            var health = _player.Attributes.health;
-            var maxHealth = _player.Attributes.maxHealth;
-            _healthLabel.text = $"{Mathf.CeilToInt(health.CurrentValue)} / {Mathf.CeilToInt(maxHealth.CurrentValue)}";
+            if (_suppressionVignette != null)
+                _suppressionVignette.style.opacity = _player.IsAlive ? _player.Suppression * 0.85f : 0f;
         }
     }
 }

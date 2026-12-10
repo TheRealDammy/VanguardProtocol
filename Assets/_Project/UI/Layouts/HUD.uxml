@@ -1,0 +1,161 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" editor-extension-mode="False">
+    <Style src="../Theme/Vanguard.uss" />
+
+    <!--
+        Vanguard Protocol in-game UI. One document, layered back to front.
+        Controllers bind to these elements by name; repeated items (squad entries, kill feed
+        rows, world markers, role cards) are created in code with the theme's classes.
+    -->
+    <ui:VisualElement name="hud-root" class="vp-root" picking-mode="Ignore">
+
+        <!-- Screen-space feedback (back) -->
+        <ui:VisualElement name="low-health-vignette" class="vp-vignette" picking-mode="Ignore" />
+        <ui:VisualElement name="suppression-vignette" class="vp-vignette vp-vignette--suppression" picking-mode="Ignore" />
+
+        <!-- Markers projected from the world: nameplates, callouts, alerts, pings, damage numbers -->
+        <ui:VisualElement name="world-layer" class="vp-layer" picking-mode="Ignore" />
+
+        <!-- Centre: damage direction, target readout, crosshair -->
+        <ui:VisualElement name="damage-indicators" picking-mode="Ignore" />
+
+        <ui:VisualElement name="target-info" picking-mode="Ignore">
+            <ui:Label name="target-name" class="vp-target__name" text="TARGET" picking-mode="Ignore" />
+            <ui:VisualElement name="target-bar" class="vp-bar vp-bar--hostile vp-target__bar" picking-mode="Ignore">
+                <ui:VisualElement class="vp-bar__trail" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-bar__fill" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:Label name="target-status" class="vp-target__status" text="" picking-mode="Ignore" />
+        </ui:VisualElement>
+
+        <ui:VisualElement name="crosshair" picking-mode="Ignore">
+            <ui:VisualElement name="crosshair-top" class="vp-crosshair__line" picking-mode="Ignore" />
+            <ui:VisualElement name="crosshair-bottom" class="vp-crosshair__line" picking-mode="Ignore" />
+            <ui:VisualElement name="crosshair-left" class="vp-crosshair__line" picking-mode="Ignore" />
+            <ui:VisualElement name="crosshair-right" class="vp-crosshair__line" picking-mode="Ignore" />
+            <ui:VisualElement name="crosshair-dot" class="vp-crosshair__dot" picking-mode="Ignore" />
+            <ui:VisualElement name="hitmarker" class="vp-hitmarker" picking-mode="Ignore">
+                <ui:VisualElement name="hitmarker-n" class="vp-hitmarker__arm" picking-mode="Ignore" />
+                <ui:VisualElement name="hitmarker-s" class="vp-hitmarker__arm" picking-mode="Ignore" />
+                <ui:VisualElement name="hitmarker-e" class="vp-hitmarker__arm" picking-mode="Ignore" />
+                <ui:VisualElement name="hitmarker-w" class="vp-hitmarker__arm" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- Top centre: timer and team status -->
+        <ui:VisualElement name="match-bar" picking-mode="Ignore">
+            <ui:VisualElement class="vp-match-bar__row" picking-mode="Ignore">
+                <ui:VisualElement name="blue-pips" class="vp-pips" picking-mode="Ignore" />
+                <ui:Label name="match-timer" class="vp-match-bar__timer" text="0:00" picking-mode="Ignore" />
+                <ui:VisualElement name="red-pips" class="vp-pips" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:Label name="match-phase" class="vp-label--caps vp-match-bar__phase" text="" picking-mode="Ignore" />
+        </ui:VisualElement>
+
+        <!-- Top left: squad -->
+        <ui:VisualElement name="squad-panel" picking-mode="Ignore" />
+
+        <!-- Top right: kill feed -->
+        <ui:VisualElement name="kill-feed" picking-mode="Ignore" />
+
+        <!-- Bottom left: operator -->
+        <ui:VisualElement name="player-panel" class="vp-panel" picking-mode="Ignore">
+            <ui:VisualElement class="vp-player__header" picking-mode="Ignore">
+                <ui:Label name="player-name" class="vp-player__name" text="OPERATOR" picking-mode="Ignore" />
+                <ui:Label name="player-role" class="vp-label--caps" text="ROLE" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:VisualElement name="player-armour" class="vp-bar vp-bar--thin vp-bar--armour vp-player__armour" picking-mode="Ignore">
+                <ui:VisualElement class="vp-bar__trail" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-bar__fill" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:VisualElement name="player-health" class="vp-bar vp-bar--large" picking-mode="Ignore">
+                <ui:VisualElement class="vp-bar__trail" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-bar__fill" picking-mode="Ignore" />
+                <ui:Label class="vp-bar__text" text="" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- Bottom right: abilities and weapon -->
+        <ui:VisualElement name="loadout" picking-mode="Ignore">
+            <ui:VisualElement name="ability-q" class="vp-ability" picking-mode="Ignore">
+                <ui:VisualElement class="vp-ability__icon" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-ability__cooldown" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__name" text="" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__key" text="Q" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__timer" text="" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:VisualElement name="ability-e" class="vp-ability" picking-mode="Ignore">
+                <ui:VisualElement class="vp-ability__icon" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-ability__cooldown" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__name" text="" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__key" text="E" picking-mode="Ignore" />
+                <ui:Label class="vp-ability__timer" text="" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:VisualElement name="weapon-panel" class="vp-panel" picking-mode="Ignore">
+                <ui:Label name="weapon-name" class="vp-label--caps vp-weapon__name" text="WEAPON" picking-mode="Ignore" />
+                <ui:VisualElement class="vp-weapon__ammo-row" picking-mode="Ignore">
+                    <ui:Label name="weapon-ammo" class="vp-weapon__ammo" text="30" picking-mode="Ignore" />
+                    <ui:Label name="weapon-mag" class="vp-weapon__mag" text="/ 30" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:VisualElement name="weapon-reload" class="vp-bar vp-bar--thin vp-bar--armour vp-weapon__reload vp-hidden" picking-mode="Ignore">
+                    <ui:VisualElement class="vp-bar__trail" picking-mode="Ignore" />
+                    <ui:VisualElement class="vp-bar__fill" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:Label name="weapon-hint" class="vp-label--caps vp-weapon__hint vp-hidden" text="RELOAD [R]" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- Deployment countdown -->
+        <ui:VisualElement name="deploy-banner" class="vp-hidden" picking-mode="Ignore">
+            <ui:Label name="deploy-title" class="vp-banner__title" text="DEPLOYMENT" picking-mode="Ignore" />
+            <ui:Label name="deploy-squads" class="vp-banner__line" text="" picking-mode="Ignore" />
+            <ui:Label name="deploy-adapted" class="vp-banner__adapted vp-hidden" text="" picking-mode="Ignore" />
+        </ui:VisualElement>
+
+        <!-- Loadout selection -->
+        <ui:VisualElement name="setup-screen" class="vp-screen vp-hidden">
+            <ui:VisualElement name="setup-card" class="vp-card">
+                <ui:Label class="vp-card__title" text="VANGUARD PROTOCOL" />
+                <ui:Label class="vp-card__subtitle" text="Choose your operator. Two AI teammates are picked to cover frontline, utility and overwatch around you." />
+                <ui:Label class="vp-label--caps" text="OPERATOR" />
+                <ui:VisualElement name="role-grid" class="vp-role-grid" />
+                <ui:Label name="squad-preview" class="vp-label--friendly" text="" />
+                <ui:Label class="vp-label--caps vp-section" text="DIFFICULTY" />
+                <ui:VisualElement name="difficulty-row" class="vp-difficulty-row" />
+                <ui:Button name="deploy-button" class="vp-button" text="DEPLOY" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- Match results -->
+        <ui:VisualElement name="results-screen" class="vp-screen vp-hidden">
+            <ui:VisualElement name="results-card" class="vp-card">
+                <ui:Label name="results-title" class="vp-result__title" text="VICTORY" />
+                <ui:VisualElement class="vp-stats">
+                    <ui:VisualElement class="vp-stat">
+                        <ui:Label class="vp-label--caps" text="COMBAT TIME" />
+                        <ui:Label name="stat-time" class="vp-stat__value" text="0:00" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="vp-stat">
+                        <ui:Label class="vp-label--caps" text="KILLS" />
+                        <ui:Label name="stat-kills" class="vp-stat__value" text="0" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="vp-stat">
+                        <ui:Label class="vp-label--caps" text="DAMAGE" />
+                        <ui:Label name="stat-damage" class="vp-stat__value" text="0" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="vp-stat">
+                        <ui:Label class="vp-label--caps" text="STATUS" />
+                        <ui:Label name="stat-status" class="vp-stat__value" text="-" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:Label class="vp-label--caps vp-section" text="NEXT MATCH: ENEMY ADAPTATION" />
+                <ui:VisualElement name="adaptation-list" />
+                <ui:Label name="telemetry-path" class="vp-telemetry-path" text="" />
+                <ui:VisualElement class="vp-button-row">
+                    <ui:Button name="replay-button" class="vp-button" text="REPLAY" />
+                    <ui:Button name="loadout-button" class="vp-button vp-button--secondary" text="CHANGE LOADOUT" />
+                    <ui:Button name="quit-button" class="vp-button vp-button--secondary" text="QUIT" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

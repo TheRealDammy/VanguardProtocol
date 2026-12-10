@@ -1,83 +1,79 @@
 using UnityEngine;
 using UnityEngine.UIElements;
+using VanguardProtocol.AbilitySystem;
 using VanguardProtocol.Characters;
 using VanguardProtocol.Combat;
 
 namespace VanguardProtocol.UI
 {
+    /// <summary>
+    /// Readout above the crosshair for the enemy under it: name, health and the state that
+    /// matters for a decision right now (reloading = push, pinned = flank, in cover = suppress).
+    /// </summary>
     [RequireComponent(typeof(UIDocument))]
     public class EnemyTargetHUD : MonoBehaviour
     {
         [SerializeField] private AimTargetDetector _aimDetector;
+        [Tooltip("Keep showing the last target this long after the crosshair leaves it.")]
+        [SerializeField] private float _linger = 0.6f;
 
-        [Header("Layout")]
-        [SerializeField] private float _width = 160f;
-        [SerializeField] private float _height = 10f;
-        [SerializeField] private float _verticalOffset = 40f;
+        private VisualElement _root;
+        private Label _name;
+        private Label _status;
+        private BarView _bar;
+        private CharacterBase _tracked;
+        private float _lastOnTarget;
 
-        private VisualElement _container;
-        private HealthBarElement _healthBar;
-        private Label _nameLabel;
-        private CharacterBase _trackedTarget;
-
-        private void Awake()
+        private void Start()
         {
-            var root = GetComponent<UIDocument>().rootVisualElement;
+            var hud = Hud.Root(GetComponent<UIDocument>(), this);
+            if (hud == null) return;
+            _root = hud.Q<VisualElement>("target-info");
+            _name = hud.Q<Label>("target-name");
+            _status = hud.Q<Label>("target-status");
+            _bar = new BarView(hud.Q<VisualElement>("target-bar"));
 
-            _container = new VisualElement();
-            _container.style.position = Position.Absolute;
-            _container.style.left = Length.Percent(50);
-            _container.style.top = Length.Percent(50);
-            _container.style.width = _width;
-            _container.style.marginLeft = -_width / 2f;
-            _container.style.marginTop = -(_verticalOffset + _height + 16f);
-            _container.pickingMode = PickingMode.Ignore;
-            _container.style.opacity = 0f;
-
-            _nameLabel = new Label("");
-            _nameLabel.style.color = Color.white;
-            _nameLabel.style.fontSize = 11f;
-            _nameLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _nameLabel.style.marginBottom = 2f;
-            _container.Add(_nameLabel);
-
-            _healthBar = new HealthBarElement();
-            _healthBar.style.height = _height;
-            _container.Add(_healthBar);
-
-            root.Add(_container);
+            if (_aimDetector == null)
+            {
+                var player = FindAnyObjectByType<PlayerCharacter>();
+                if (player != null) _aimDetector = player.GetComponent<AimTargetDetector>();
+            }
         }
 
         private void Update()
         {
-            if (_aimDetector == null) return;
+            if (_root == null || _aimDetector == null) return;
 
-            bool show = _aimDetector.IsAimingAtEnemy && _aimDetector.CurrentTarget != null;
+            var target = _aimDetector.IsAimingAtEnemy ? _aimDetector.CurrentTarget : null;
+            if (target != null && target.IsAlive)
+            {
+                if (target != _tracked)
+                {
+                    _tracked = target;
+                    _bar.SetInstant(target.GetHealthPercentage());
+                    if (_name != null) _name.text = target.DisplayName.ToUpperInvariant();
+                }
+                _lastOnTarget = Time.time;
+            }
 
-            _container.style.opacity = Mathf.MoveTowards(
-                _container.resolvedStyle.opacity, show ? 1f : 0f, Time.deltaTime * 6f);
-
+            bool show = _tracked != null && _tracked.IsAlive && Time.time - _lastOnTarget < _linger;
+            _root.EnableInClassList("vp-visible", show);
             if (!show) return;
 
-            var target = _aimDetector.CurrentTarget;
-
-            if (target != _trackedTarget)
-            {
-                _trackedTarget = target;
-                _nameLabel.text = target.DisplayName;
-                _healthBar.SetFractionInstant(GetFraction(target));
-            }
-            else
-            {
-                _healthBar.SetFraction(GetFraction(target));
-            }
+            _bar.Set(_tracked.GetHealthPercentage());
+            if (_status != null) _status.text = StatusOf(_tracked);
         }
 
-        private float GetFraction(CharacterBase c)
+        private static string StatusOf(CharacterBase c)
         {
-            var health = c.Attributes.health;
-            var maxHealth = c.Attributes.maxHealth;
-            return maxHealth.CurrentValue > 0 ? health.CurrentValue / maxHealth.CurrentValue : 0f;
+            var t = c.Tags;
+            if (t.HasTag(GameplayTags.State_Reloading)) return "RELOADING";
+            if (t.HasTag(GameplayTags.Status_Suppressed)) return "PINNED";
+            if (t.HasTag(GameplayTags.Status_Blinded)) return "BLINDED";
+            if (t.HasTag(GameplayTags.Status_Staggered)) return "STAGGERED";
+            if (t.HasTag(GameplayTags.Status_Marked)) return "MARKED";
+            if (t.HasTag(GameplayTags.State_InCover)) return "IN COVER";
+            return "";
         }
     }
 }
